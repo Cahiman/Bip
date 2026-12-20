@@ -1,0 +1,9 @@
+# Files produced by make (make fclean removes them)
+Bip.app/
+obj/
+preview/
+tests/test_bip
+tests/preview
+tests/*.dSYM/
+tests/tmp_*
+.DS_Store
