@@ -327,7 +327,7 @@ typedef struct s_canvas
 }	t_canvas;
 
 /* A firework rocket: it rises, then bursts */
-# define NB_ROCKETS			3
+# define NB_ROCKETS			4			/* one per quarter of the sky */
 
 typedef struct s_rocket
 {

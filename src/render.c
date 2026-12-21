@@ -15,6 +15,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "bip.h"
 #include "sprites.h"
@@ -41,9 +42,14 @@
 #define TEXT_FRAMES			15		/* "+10xp" stays 1.5 s… */
 #define TEXT_BLINK			5		/* …and blinks at the end */
 #define ROCKET_RISE			6		/* frames to rise */
-#define ROCKET_BURST		12		/* frames of the burst */
-#define ROCKET_INTERVAL		6		/* frames between two launches */
-#define NB_FIREWORK_SPARKS	16		/* 8 fast, 8 slow */
+#define ROCKET_BURST		20		/* frames of the burst */
+#define ROCKET_INTERVAL		5		/* frames between two launches */
+#define BURST_RADIUS		34.0	/* pixels: the burst spills out of the sky */
+#define BURST_DIRECTIONS	32		/* sparks per ring (2 rings) */
+#define TRAIL_STEP			6.0		/* one more trail point every 6 pixels */
+#define BIP_CLEARANCE		14		/* rockets rise this far from Bip */
+#define SHOW_LIGHT			55		/* % of light the sky keeps, fireworks */
+#define SHOW_FADE			5		/* frames to dim the sky, and back */
 #define NB_STARS			18
 #define NB_CLOUDS			8
 #define ORB_SINK			4.0		/* degrees under the horizon per height */
@@ -616,6 +622,21 @@ static void	draw_ground(t_canvas *t, const t_sky *sky)
 	}
 }
 
+/* The whole scenery tinted with a color (a firework's flash) */
+static void	veil_scenery(t_canvas *t, t_color c, double amount)
+{
+	int	x;
+	int	y;
+
+	y = -1;
+	while (++y < t->height)
+	{
+		x = -1;
+		while (++x < SCENERY_WIDTH)
+			veil(t, x, y, c, amount);
+	}
+}
+
 /* Lamp off: the scenery gets darker, but stays lit by the real sky */
 static void	dim_scenery(t_canvas *t, int percent)
 {
@@ -833,26 +854,25 @@ static void	draw_zzz(t_canvas *t, const t_scene *s, const t_bip *b)
 /* ========================================================================== */
 
 /*
-** Spark directions: 16 points on a circle, every 22.5°.
-** Even index: fast spark with a trail; odd index: slow and paler.
+** Launch column of rocket i: one rocket per quarter of the sky, so that
+** together they cover all of it, but never right behind Bip
 */
-static const double	g_directions[NB_FIREWORK_SPARKS][2] = {
-	{1.0, 0.0}, {0.92, 0.38}, {0.71, 0.71}, {0.38, 0.92},
-	{0.0, 1.0}, {-0.38, 0.92}, {-0.71, 0.71}, {-0.92, 0.38},
-	{-1.0, 0.0}, {-0.92, -0.38}, {-0.71, -0.71}, {-0.38, -0.92},
-	{0.0, -1.0}, {0.38, -0.92}, {0.71, -0.71}, {0.92, -0.38}
-};
-
-/* A random launch column in the sky, away from Bip */
-static int	launch_column(t_scene *s)
+static int	launch_column(t_scene *s, int i)
 {
+	int	zone;
 	int	x;
 	int	center;
 
-	x = 10 + (int)(rng(&s->rng) % (SCENERY_WIDTH - 20));
+	zone = SCENERY_WIDTH / NB_ROCKETS;
+	x = i * zone + zone / 4 + (int)(rng(&s->rng) % (unsigned int)(zone / 2));
 	center = (int)s->x + 8;
-	if (x > center - 20 && x < center + 20)
-		x = 10 + (x + SCENERY_WIDTH / 2) % (SCENERY_WIDTH - 20);
+	if (abs(x - center) >= BIP_CLEARANCE)
+		return (x);
+	x = (x < center) ? center - BIP_CLEARANCE : center + BIP_CLEARANCE;
+	if (x < 0)
+		x = center + BIP_CLEARANCE;
+	if (x >= SCENERY_WIDTH)
+		x = center - BIP_CLEARANCE;
 	return (x);
 }
 
@@ -864,8 +884,8 @@ static void	launch_fireworks(t_scene *s)
 	i = 0;
 	while (i < NB_ROCKETS)
 	{
-		s->rockets[i].x = launch_column(s);
-		s->rockets[i].height = 5 + (int)(rng(&s->rng) % 3);
+		s->rockets[i].x = launch_column(s, i);
+		s->rockets[i].height = 5 + (int)(rng(&s->rng) % 5);
 		s->rockets[i].color = g_firework_colors[rng(&s->rng)
 			% (sizeof(g_firework_colors) / sizeof(g_firework_colors[0]))];
 		s->rockets[i].start = s->image + 1 + i * ROCKET_INTERVAL;
@@ -884,79 +904,124 @@ static void	draw_rise(t_canvas *t, const t_rocket *rocket, int age)
 	point(t, rocket->x, y, rgb(FIREWORK_HEAD));
 }
 
-/* A spark at "radius" from the center, in direction k */
-static void	spark(t_canvas *t, const t_rocket *rocket, int k, double radius,
-				double fall, t_color c)
-{
-	point(t, rocket->x + round_nearest(g_directions[k][0] * radius),
-		rocket->height + round_nearest(g_directions[k][1] * radius * 0.75
-			+ fall), c);
-}
-
-/* Radius of the burst: it opens fast, then slows down (up to 8 pixels) */
+/* Radius of the burst: it opens fast, then slows down, up to BURST_RADIUS:
+** wider than the sky is tall, so it spills out of the frame */
 static double	burst_radius(int age)
 {
 	double	remaining;
 
 	remaining = 1.0 - (double)age / (ROCKET_BURST - 1);
-	return (1.0 + 7.0 * (1.0 - remaining * remaining));
+	return (1.0 + (BURST_RADIUS - 1.0) * (1.0 - remaining * remaining));
 }
 
-/* Darkens a color: step = 0 keeps it, step = total gives black */
-static t_color	fade_out(t_color c, int step, int total)
+/* Direction of spark k: the inner ring sits between the outer sparks */
+static double	spark_angle(int k)
 {
-	c.r -= c.r * step / total;
-	c.g -= c.g * step / total;
-	c.b -= c.b * step / total;
-	return (c);
+	return ((k % BURST_DIRECTIONS + 0.5 * (k >= BURST_DIRECTIONS))
+		* 2.0 * M_PI / BURST_DIRECTIONS);
+}
+
+/* Speed of spark k, from 0 to 1: the outer ones (first BURST_DIRECTIONS)
+** are fast, the inner ones slower; each one a little different */
+static double	spark_speed(const t_rocket *rocket, int k)
+{
+	double	luck;
+
+	luck = (double)(noise(k, rocket->color) % 1000) / 1000.0;
+	if (k < BURST_DIRECTIONS)
+		return (0.8 + 0.2 * luck);
+	return (0.3 + 0.4 * luck);
 }
 
 /*
-** Spark k of the burst. Even index: fast, with a dark trail.
-** Odd index: twice as slow and paler, it fills the middle.
-** They all darken during the last 4 frames.
+** Spark k of the burst, with a trail that grows longer as it flies away
+** (the burst is a bit flattened, and falls as it ages): the outer sparks
+** reach the edges, the inner ones, paler, fill the middle. The trail and,
+** at the end, the whole spark melt into the sky instead of turning dark.
 */
 static void	draw_spark(t_canvas *t, const t_rocket *rocket, int k, int age)
 {
 	double	radius;
-	double	fall;
+	double	opacity;
+	double	r;
 	t_color	c;
-	int		end;
+	int		j;
 
-	radius = burst_radius(age);
-	fall = age * age * 0.02;
-	end = ROCKET_BURST - 4;
+	radius = burst_radius(age) * spark_speed(rocket, k);
 	c = rgb(rocket->color);
-	if (k % 2 == 1)
-	{
-		radius *= 0.55;
+	if (k >= BURST_DIRECTIONS)
 		c = blend(rocket->color, FIREWORK_HEAD, 1, 2);
+	opacity = 1.0;
+	if (age >= ROCKET_BURST - 6)
+		opacity = 1.0 - (age - (ROCKET_BURST - 6) + 1) / 7.0;
+	j = 1 + (int)(radius / TRAIL_STEP);
+	while (--j >= 0)
+	{
+		r = radius - 1.5 * j;
+		veil(t, rocket->x + round_nearest(cos(spark_angle(k)) * r),
+			rocket->height + round_nearest(sin(spark_angle(k)) * r * 0.75
+				+ age * age * 0.03),
+			c, opacity * (1.0 - j / (2.0 + radius / TRAIL_STEP)));
 	}
-	else if (age < end)
-		spark(t, rocket, k, radius - 1.3, fall, fade_out(c, 1, 2));
-	if (age >= end)
-		c = fade_out(c, age - end + 1, 5);
-	spark(t, rocket, k, radius, fall, c);
 }
 
-/* A white cross-shaped flash, then the spray; at the end, only one spark
-** in two, alternating: they twinkle */
+/* A white flash, then the spray; at the end, only one spark in two,
+** alternating: they twinkle */
 static void	draw_burst(t_canvas *t, const t_rocket *rocket, int age)
 {
 	int	k;
 
 	if (age < 2)
 	{
-		rectangle(t, rocket->x - age, rocket->height, 1 + 2 * age, 1,
+		rectangle(t, rocket->x - 2 * age, rocket->height, 1 + 4 * age, 1,
 			rgb(FIREWORK_HEAD));
 		rectangle(t, rocket->x, rocket->height - age, 1, 1 + 2 * age,
 			rgb(FIREWORK_HEAD));
 		return ;
 	}
 	k = -1;
-	while (++k < NB_FIREWORK_SPARKS)
-		if (age < ROCKET_BURST - 4 || (k + age) % 2 == 0)
+	while (++k < 2 * BURST_DIRECTIONS)
+		if (age < ROCKET_BURST - 6 || (k + age) % 2 == 0)
 			draw_spark(t, rocket, k, age);
+}
+
+/* Frame where the show ends: the last rocket's burst is over */
+static unsigned long	show_end(const t_scene *s)
+{
+	return (s->rockets[NB_ROCKETS - 1].start + ROCKET_RISE + ROCKET_BURST);
+}
+
+/*
+** While the rockets fly, the sky dims (so they show, even at noon), and
+** each burst lights the whole sky with its color for a moment
+*/
+static void	light_sky(t_canvas *t, const t_scene *s)
+{
+	const t_rocket	*rocket;
+	unsigned long	in;
+	unsigned long	out;
+	int				i;
+
+	if (s->rockets[0].start == 0 || s->image < s->rockets[0].start
+		|| s->image >= show_end(s))
+		return ;
+	in = s->image - s->rockets[0].start;
+	out = show_end(s) - s->image;
+	if (out < in)
+		in = out;
+	if (in > SHOW_FADE)
+		in = SHOW_FADE;
+	dim_scenery(t, 100 - (100 - SHOW_LIGHT) * (int)in / SHOW_FADE);
+	i = -1;
+	while (++i < NB_ROCKETS)
+	{
+		rocket = &s->rockets[i];
+		in = s->image - rocket->start;
+		if (s->image >= rocket->start && in >= ROCKET_RISE
+			&& in < ROCKET_RISE + 3)
+			veil_scenery(t, rgb(rocket->color),
+				0.25 - 0.08 * (double)(in - ROCKET_RISE));
+	}
 }
 
 static void	draw_fireworks(t_canvas *t, const t_scene *s)
@@ -965,6 +1030,7 @@ static void	draw_fireworks(t_canvas *t, const t_scene *s)
 	unsigned long	age;
 	int				i;
 
+	light_sky(t, s);
 	i = 0;
 	while (i < NB_ROCKETS)
 	{

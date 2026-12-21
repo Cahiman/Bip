@@ -98,7 +98,7 @@ make hook REPO=~/path/to/repo
 Appends one line to that repo's `post-commit` hook (an existing hook is
 extended, never overwritten, and the line is never added twice). From then
 on, every commit gives Bip +15 happiness and +10 XP: hearts, "+10xp" and
-fireworks (at most 10 rewarded commits per hour). After 48 h without a
+fireworks all over the sky (at most 10 rewarded commits per hour). After 48 h without a
 commit, its happiness drops twice as fast.
 
 ## Change a sprite

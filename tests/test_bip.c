@@ -1054,7 +1054,8 @@ static int	same_scenery(const t_scene *a, const t_scene *b, int x)
 	return (1);
 }
 
-/* Wherever Bip is, rockets go up in the sky at least 20 pixels away */
+/* Wherever Bip is, the rockets rise at least 14 pixels away from it, in
+** the sky, and spread over it: from its first quarter to its last one */
 static int	fireworks_far_from_bip(void)
 {
 	static t_scene	s;
@@ -1076,15 +1077,72 @@ static int	fireworks_far_from_bip(void)
 		center = (int)s.x + 8;
 		i = -1;
 		while (++i < NB_ROCKETS)
-			ok = ok && s.rockets[i].start != 0 && s.rockets[i].x >= 10
-				&& s.rockets[i].x < SCENERY_WIDTH - 10
-				&& abs(s.rockets[i].x - center) >= 20;
+			ok = ok && s.rockets[i].start != 0 && s.rockets[i].x >= 0
+				&& s.rockets[i].x < SCENERY_WIDTH
+				&& abs(s.rockets[i].x - center) >= 14;
+		ok = ok && s.rockets[0].x < SCENERY_WIDTH / 2
+			&& s.rockets[NB_ROCKETS - 1].x >= SCENERY_WIDTH / 2;
 	}
 	return (ok);
 }
 
-/* A commit launches fireworks in the sky, away from Bip, then everything
-** goes back to normal. Bip is asleep: it does not move, so the scenes can be
+/* True if a bright spark lights column x (much brighter than without
+** fireworks: the dimming and the flash stay far below that) */
+static int	spark_in_column(const t_scene *with, const t_scene *without, int x)
+{
+	t_color	a;
+	t_color	b;
+	int		j;
+
+	j = -1;
+	while (++j < FB_HEIGHT - 1)
+	{
+		a = with->pixels[j * FB_WIDTH + x];
+		b = without->pixels[j * FB_WIDTH + x];
+		if (a.r + a.g + a.b > b.r + b.g + b.b + 250)
+			return (1);
+	}
+	return (0);
+}
+
+/* Over the whole show, at night, the columns of the sky lit by sparks */
+static int	fireworks_width(void)
+{
+	static t_scene	with;
+	static t_scene	without;
+	static int		lit[SCENERY_WIDTH];
+	t_sky			night;
+	t_bip			b;
+	int				x;
+	int				count;
+
+	b = baby();
+	b.asleep = 1;
+	night = g_noon;
+	night.sun = -30.0;
+	scene_init(&with, 9);
+	scene_init(&without, 9);
+	with.x = 90;
+	without.x = 90;
+	scene_draw(&without, &b, &night);
+	bip_commits(&b, 1, T0);
+	while (with.image < 60)
+	{
+		scene_animate(&with, &b, T0);
+		scene_draw(&with, &b, &night);
+		x = -1;
+		while (++x < SCENERY_WIDTH)
+			lit[x] |= spark_in_column(&with, &without, x);
+	}
+	count = 0;
+	x = -1;
+	while (++x < SCENERY_WIDTH)
+		count += lit[x];
+	return (count);
+}
+
+/* A commit launches fireworks all over the sky (dimmed meanwhile, so they
+** show), away from Bip, then everything goes back to normal. Bip is asleep: it does not move, so the scenes can be
 ** compared. */
 static void	test_fireworks(void)
 {
@@ -1113,6 +1171,7 @@ static void	test_fireworks(void)
 	animate(&without, &b, 1, T0);
 	CHECK(without.rockets[0].start == 0);
 	CHECK(fireworks_far_from_bip());
+	CHECK(fireworks_width() >= SCENERY_WIDTH * 3 / 4);
 }
 
 /* A level-up makes the number blink and Bip sparkle, once; a level gained

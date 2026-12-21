@@ -7,7 +7,7 @@
 **   - day_sheet: a sunny day in Paris, every half hour;
 **   - rain_frames: 12 frames of rain in a row;
 **   - icon_sheet: the Control Strip icon in several states;
-**   - firework_sheet: one rocket, frame by frame;
+**   - fireworks_night, fireworks_day: a commit's fireworks, step by step;
 **   - sprite_sheet: every sprite of sprites.h, much enlarged.
 ** The images are PPM files; make preview converts them to PNG. Scenes are
 ** shown as on the Touch Bar's screen: 3 pixels per world pixel, 2 per
@@ -34,8 +34,7 @@
 #define SPRITE_CELL		18		/* size of one cell of the sheet */
 #define SPRITES_PER_ROW	9
 #define NB_ICONS		7
-#define FIREWORK_FRAMES	20		/* firework_sheet: one rocket frame by frame */
-#define FIREWORK_CELL	22
+#define FIREWORK_SHOTS	16		/* fireworks: 16 pictures, 3 frames apart */
 #define SEPARATOR		0x3a3a40
 
 static const char	*g_dir;
@@ -354,38 +353,28 @@ static void	icon_sheet(void)
 	write_ppm("icon_sheet", &t, ZOOM_SPRITE);
 }
 
-/* The first rocket of a commit, frame by frame, side by side */
-static void	firework_sheet(void)
+/* A commit's fireworks, every 3 frames, the whole Touch Bar each time */
+static void	firework_frames(const char *name, int minutes)
 {
-	static t_color	pixels[FB_HEIGHT * FIREWORK_CELL * FIREWORK_FRAMES];
-	t_bip				b;
-	t_scene				s;
-	t_canvas				t;
-	t_sky				sky;
-	int					i;
-	int					y;
-	int					x;
+	static t_color	stack[FIREWORK_SHOTS * SCREEN_SIZE];
+	static t_scene	s;
+	t_bip			b;
+	t_sky			sky;
+	int				i;
 
 	prepare(&b, &s, STAGE_ADULT);
-	s.x = 10;
+	s.x = 90;
 	bip_commits(&b, 1, T0);
+	sky = sky_at(minutes);
 	i = -1;
-	while (++i < FIREWORK_FRAMES)
+	while (++i < FIREWORK_SHOTS * 3)
 	{
 		scene_animate(&s, &b, T0);
-		sky = sky_at(22 * 60);
 		scene_draw(&s, &b, &sky);
-		x = s.rockets[0].x - FIREWORK_CELL / 2;
-		x = (x < 0) ? 0 : x;
-		y = -1;
-		while (++y < FB_HEIGHT)
-			memcpy(&pixels[(y * FIREWORK_FRAMES + i) * FIREWORK_CELL],
-				&s.pixels[y * FB_WIDTH + x], FIREWORK_CELL * sizeof(t_color));
+		if (i % 3 == 2)
+			stack_screen(stack, i / 3, &s);
 	}
-	t.pixels = pixels;
-	t.width = FIREWORK_CELL * FIREWORK_FRAMES;
-	t.height = FB_HEIGHT;
-	write_ppm("firework_sheet", &t, ZOOM_SPRITE);
+	write_stack(name, stack, FIREWORK_SHOTS, 1);
 }
 
 /* A sunny day, from 4:00 to 23:30, every half hour */
@@ -475,7 +464,8 @@ int	main(int argc, char **argv)
 	day_sheet();
 	rain_frames();
 	icon_sheet();
-	firework_sheet();
+	firework_frames("fireworks_night", 22 * 60);
+	firework_frames("fireworks_day", 13 * 60);
 	sprite_sheet();
 	printf("%d situations exported to %s/\n", g_nb_scenes, g_dir);
 	return (0);
