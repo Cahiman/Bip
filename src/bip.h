@@ -67,9 +67,11 @@
 
 /* ----- Evolution ----- */
 # define HATCH_TAPS					5
-# define ADULT_AGE					(3 * DAY)	/* counted from hatching */
-# define XP_ADULT					100
-# define XP_PER_LEVEL				100		/* adult: one level every 100 XP */
+# define XP_ADULT					100		/* the baby grows up right away */
+# define XP_PER_HOUR				1		/* aging: XP per hour since hatching */
+# define XP_PER_LEVEL				100		/* adult: XP from level 1 to 2… */
+# define XP_LEVEL_STEP				10		/* …and 10 more for each next one */
+# define MAX_LEVEL					9999
 
 /* ----- Mood ----- */
 # define SULK_THRESHOLD				15.0	/* sulks if a stat is below */
@@ -136,7 +138,7 @@ typedef struct s_bip
 	double		energy;				/* 0 to 100 */
 	int			asleep;				/* 1 if Bip is asleep */
 	int			poop;				/* 1 if a poop is lying around */
-	int			xp;					/* experience points */
+	int			xp;					/* XP earned (aging adds more) */
 	int			egg_taps;			/* taps received by the egg */
 	int			hour_commits;		/* rewarded commits in the current hour */
 	time_t		hatched_at;			/* when it left the egg */
@@ -184,12 +186,17 @@ t_reaction		bip_reaction(const t_bip *b, time_t now);
 ** within the same second add up (two apples: 2). */
 int				bip_xp_recent(const t_bip *b, time_t now);
 
-/* Level: 0 for the egg and the baby; adult, 1 + one per XP_PER_LEVEL above
-** 100 (100 XP: level 1, 250 XP: level 2). */
+/* All of Bip's XP: earned, plus XP_PER_HOUR per hour of age since it
+** hatched (counted up to its last bip_advance) */
+int				bip_xp(const t_bip *b);
+
+/* Level: 0 for the egg and the baby. The adult starts at level 1 (100 XP);
+** going from level n to n + 1 takes XP_PER_LEVEL + (n - 1) × XP_LEVEL_STEP:
+** 100 XP, then 110, 120… (200 XP: level 2, 310 XP: level 3). */
 int				bip_level(const t_bip *b);
 
-/* XP earned toward the next step (0 to 100): adulthood for the baby (100
-** if it is only waiting to be old enough), the next level for the adult */
+/* Progress toward the next step, in % (0 to 100): adulthood for the baby,
+** the next level for the adult */
 int				bip_progress(const t_bip *b);
 
 /* ========================================================================== */

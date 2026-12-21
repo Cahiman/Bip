@@ -1142,7 +1142,7 @@ void	xp_label(const t_bip *b, char *text, size_t size)
 		return ;
 	text[0] = '\0';
 	if (b->stage != STAGE_EGG)
-		snprintf(text, size, "%d%%", bip_progress(b) * 100 / XP_PER_LEVEL);
+		snprintf(text, size, "%d%%", bip_progress(b));
 }
 
 /*
@@ -1169,7 +1169,7 @@ static void	draw_xp_gauge(t_canvas *t, t_canvas *fine_layer,
 	draw_level_number(fine_layer, s, b, y);
 	rectangle(t, GAUGE_X, y, BAR_LENGTH, 3, rgb(background));
 	rectangle(t, GAUGE_X, y,
-		bip_progress(b) * BAR_LENGTH / XP_PER_LEVEL, 3, rgb(color));
+		bip_progress(b) * BAR_LENGTH / 100, 3, rgb(color));
 	xp_label(b, text, sizeof(text));
 	draw_percent(fine_layer, text, y,
 		rgb(color == XP_BAR ? XP_TEXT : XP_BAR_FLASH));

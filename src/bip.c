@@ -5,6 +5,7 @@
 ** parameter. The values (durations, gains, thresholds) are in bip.h.
 */
 
+#include <limits.h>
 #include <string.h>
 #include "bip.h"
 
@@ -87,12 +88,25 @@ static void	hatch(t_bip *b, time_t now)
 	react(b, REACTION_HATCH, now);
 }
 
-/* The baby becomes an adult after ADULT_AGE and XP_ADULT */
+/* Aging: XP_PER_HOUR for every full hour since hatching, up to "now" */
+static long	age_xp(const t_bip *b, time_t now)
+{
+	if (b->stage == STAGE_EGG || b->hatched_at == 0 || now <= b->hatched_at)
+		return (0);
+	return ((long)((now - b->hatched_at) / HOUR) * XP_PER_HOUR);
+}
+
+/* All the XP at time "now": earned, plus aging */
+static long	xp_at(const t_bip *b, time_t now)
+{
+	return ((long)b->xp + age_xp(b, now));
+}
+
+/* The baby becomes an adult as soon as it has XP_ADULT, whether it earned
+** it or simply grew older */
 static void	check_evolution(t_bip *b, time_t now)
 {
-	if (b->stage != STAGE_BABY)
-		return ;
-	if (now - b->hatched_at < ADULT_AGE || b->xp < XP_ADULT)
+	if (b->stage != STAGE_BABY || xp_at(b, now) < XP_ADULT)
 		return ;
 	b->stage = STAGE_ADULT;
 	react(b, REACTION_EVOLUTION, now);
@@ -396,22 +410,63 @@ t_reaction	bip_reaction(const t_bip *b, time_t now)
 	return ((t_reaction)b->reaction);
 }
 
+int	bip_xp(const t_bip *b)
+{
+	long	xp;
+
+	xp = xp_at(b, b->last_update);
+	if (xp > INT_MAX)
+		return (INT_MAX);
+	return ((int)xp);
+}
+
+/* XP it takes to go from level n to level n + 1: a bit more every time */
+static long	level_cost(int level)
+{
+	return (XP_PER_LEVEL + (long)XP_LEVEL_STEP * (level - 1));
+}
+
+/* Level of an adult with that much XP; *start: the XP where it began */
+static int	adult_level(long xp, long *start)
+{
+	int	level;
+
+	level = 1;
+	*start = XP_ADULT;
+	while (level < MAX_LEVEL && xp >= *start + level_cost(level))
+	{
+		*start += level_cost(level);
+		level++;
+	}
+	return (level);
+}
+
 int	bip_level(const t_bip *b)
 {
+	long	start;
+
 	if (b->stage != STAGE_ADULT)
 		return (0);
-	if (b->xp < XP_PER_LEVEL)
-		return (1);
-	return (b->xp / XP_PER_LEVEL);
+	return (adult_level(xp_at(b, b->last_update), &start));
 }
 
 int	bip_progress(const t_bip *b)
 {
-	if (b->stage == STAGE_EGG || b->xp <= 0)
+	long	xp;
+	long	start;
+	long	progress;
+	int		level;
+
+	xp = xp_at(b, b->last_update);
+	if (b->stage == STAGE_EGG || xp <= 0)
 		return (0);
 	if (b->stage == STAGE_BABY)
-		return (b->xp < XP_ADULT ? b->xp : XP_ADULT);
-	return (b->xp % XP_PER_LEVEL);
+		return (xp >= XP_ADULT ? 100 : (int)(xp * 100 / XP_ADULT));
+	level = adult_level(xp, &start);
+	if (xp <= start)
+		return (0);
+	progress = (xp - start) * 100 / level_cost(level);
+	return (progress > 100 ? 100 : (int)progress);
 }
 
 int	bip_xp_recent(const t_bip *b, time_t now)

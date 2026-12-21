@@ -6,6 +6,7 @@
 ** Test files are created in tests/tmp_XXXXXX, then deleted.
 */
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -350,21 +351,27 @@ static void	test_commits(void)
 static void	test_evolution(void)
 {
 	t_bip	b;
+	int		earned;
 
 	printf("  evolution\n");
 	b = baby();
-	b.xp = XP_ADULT;
-	bip_advance(&b, T0 + ADULT_AGE - MINUTE);
-	CHECK(b.stage == STAGE_BABY);
-	bip_advance(&b, T0 + ADULT_AGE);
-	CHECK(b.stage == STAGE_ADULT);
-	CHECK(bip_reaction(&b, T0 + ADULT_AGE) == REACTION_EVOLUTION);
-	b = baby();
 	b.xp = XP_ADULT - 1;
-	bip_advance(&b, T0 + 4 * DAY);
+	bip_advance(&b, T0 + MINUTE);
 	CHECK(b.stage == STAGE_BABY);
-	CHECK(bip_pat(&b, T0 + 4 * DAY) == RES_OK);
+	CHECK(bip_pat(&b, T0 + MINUTE) == RES_OK);
 	CHECK(b.stage == STAGE_ADULT);
+	CHECK(bip_reaction(&b, T0 + MINUTE) == REACTION_EVOLUTION);
+	b = baby();
+	earned = b.xp;
+	bip_advance(&b, T0 + 10 * HOUR + 59 * MINUTE);
+	CHECK(bip_xp(&b) == earned + 10 * XP_PER_HOUR && b.xp == earned);
+	bip_advance(&b, T0 + (XP_ADULT - earned) / XP_PER_HOUR * HOUR - MINUTE);
+	CHECK(b.stage == STAGE_BABY && bip_progress(&b) == 99);
+	bip_advance(&b, T0 + (XP_ADULT - earned) / XP_PER_HOUR * HOUR);
+	CHECK(b.stage == STAGE_ADULT && bip_xp(&b) == XP_ADULT);
+	bip_new(&b, T0, 3);
+	bip_advance(&b, T0 + 30 * DAY);
+	CHECK(b.stage == STAGE_EGG && bip_xp(&b) == 0);
 }
 
 /* The last XP gain, shown by the rendering as "+Nxp" */
@@ -391,7 +398,8 @@ static void	test_xp_gained(void)
 	CHECK(bip_commits(&b, 1, T0) == 0 && bip_xp_recent(&b, T0) == 0);
 }
 
-/* Levels: 0 before adulthood, then one every XP_PER_LEVEL */
+/* Levels: 0 before adulthood, then each one takes XP_LEVEL_STEP more XP
+** than the one before (100, 110, 120…) */
 static void	test_levels(void)
 {
 	t_bip	b;
@@ -411,10 +419,22 @@ static void	test_levels(void)
 	CHECK(bip_level(&b) == 1 && bip_progress(&b) == 99);
 	b.xp = 200;
 	CHECK(bip_level(&b) == 2 && bip_progress(&b) == 0);
-	b.xp = 1234;
-	CHECK(bip_level(&b) == 12 && bip_progress(&b) == 34);
+	b.xp = 309;
+	CHECK(bip_level(&b) == 2 && bip_progress(&b) == 99);
+	b.xp = 310;
+	CHECK(bip_level(&b) == 3 && bip_progress(&b) == 0);
+	b.xp = 430;
+	CHECK(bip_level(&b) == 4 && bip_progress(&b) == 0);
+	b.xp = 1360 + 95;
+	CHECK(bip_level(&b) == 10 && bip_progress(&b) == 50);
 	b.xp = 60;
-	CHECK(bip_level(&b) == 1 && bip_progress(&b) == 60);
+	CHECK(bip_level(&b) == 1 && bip_progress(&b) == 0);
+	b.xp = INT_MAX;
+	CHECK(bip_level(&b) == MAX_LEVEL && bip_progress(&b) == 100);
+	b.xp = 190;
+	b.hatched_at = T0;
+	b.last_update = T0 + 10 * HOUR;
+	CHECK(bip_xp(&b) == 200 && bip_level(&b) == 2);
 }
 
 static void	test_mood(void)
@@ -866,16 +886,19 @@ static void	test_xp_bar(void)
 	b.stage = STAGE_ADULT;
 	b.xp = XP_PER_LEVEL;
 	CHECK(xp_bar_pixels(&s, &b) == 0);
-	b.xp = 2 * XP_PER_LEVEL + XP_PER_LEVEL / 2;
+	b.xp = 2 * XP_PER_LEVEL + (XP_PER_LEVEL + XP_LEVEL_STEP) / 2;
 	CHECK(xp_bar_pixels(&s, &b) == full / 2);
 	b.xp = XP_PER_LEVEL;
 	CHECK(level_number_pixels(&s, &b) > 0);
-	b.xp = 12 * XP_PER_LEVEL;
+	b.xp = 1750;
+	CHECK(bip_level(&b) == 12);
 	CHECK(level_number_pixels(&s, &b) > level_number_pixels(&s,
 			&(t_bip){.stage = STAGE_ADULT, .xp = XP_PER_LEVEL}));
-	b.xp = 150 * XP_PER_LEVEL;
+	b.xp = 200000;
+	CHECK(bip_level(&b) > 99);
 	CHECK(level_number_pixels(&s, &b) == level_number_pixels(&s,
-			&(t_bip){.stage = STAGE_ADULT, .xp = 99 * XP_PER_LEVEL}));
+			&(t_bip){.stage = STAGE_ADULT, .xp = 57430}));
+	CHECK(bip_level(&(t_bip){.stage = STAGE_ADULT, .xp = 57430}) == 99);
 }
 
 /* Text of the XP gauge for a stage and an amount of XP */
@@ -924,8 +947,8 @@ static void	test_xp_label(void)
 	CHECK(strcmp(label(STAGE_BABY, 0), "0%") == 0);
 	CHECK(strcmp(label(STAGE_BABY, 58), "58%") == 0);
 	CHECK(strcmp(label(STAGE_BABY, 138), "100%") == 0);
-	CHECK(strcmp(label(STAGE_ADULT, 258), "58%") == 0);
-	CHECK(strcmp(label(STAGE_ADULT, 300), "0%") == 0);
+	CHECK(strcmp(label(STAGE_ADULT, 255), "50%") == 0);
+	CHECK(strcmp(label(STAGE_ADULT, 310), "0%") == 0);
 	CHECK(strcmp(label(STAGE_ADULT, 199), "99%") == 0);
 	scene_init(&s, 5);
 	scene_init(&other, 5);
@@ -1113,7 +1136,7 @@ static void	test_level_up(void)
 	bip_commits(&b, 1, T0 + 1);
 	scene_animate(&s, &b, T0 + 1);
 	CHECK(s.level_up_frame == s.image - 1);
-	b.xp = 5 * XP_PER_LEVEL;
+	b.xp = 560;
 	scene_animate(&s, &b, T0 + 100);
 	CHECK(s.level_seen == 5 && s.level_up_frame == s.image - 2);
 	scene_init(&other, 7);

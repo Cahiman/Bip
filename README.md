@@ -41,13 +41,15 @@ Login Items (System Settings → General).
 - **Gauges**: hunger, happiness, energy, each as a bar and a percentage.
   Bip only gets energy back by sleeping, and falls asleep on its own when
   exhausted.
-- **Growing up**: baby, then adult after 3 days and 100 XP. Apple, ball and
-  pats give 1 XP, a commit 10; each gain pops up ("+1xp") and lights up
-  the 4th, purple gauge: level on the left, then the XP toward the next
-  step, as a bar and as a percentage ("58%").
-- **Levels**: 0 before adulthood (the bar leads to adulthood), then one
-  level every 100 XP (10 commits): the bar starts over, the number blinks
-  and Bip sparkles.
+- **Growing up**: the baby becomes an adult as soon as it has 100 XP.
+  Apple, ball and pats give 1 XP, a commit 10, and Bip also ages: 1 XP for
+  every hour since it hatched, even while the Mac is off (left alone, a
+  baby grows up in a little over 4 days). Each gain you give pops up
+  ("+1xp") and lights up the 4th, purple gauge: level on the left, then
+  the XP toward the next step, as a bar and as a percentage ("58%").
+- **Levels**: 0 before adulthood (the bar leads to adulthood), then 1. Each
+  level takes 10 XP more than the one before (100 XP, then 110, 120…):
+  the bar starts over, the number blinks and Bip sparkles.
 - Time keeps passing while Bip is closed or the Mac sleeps; while you are
   away, no gauge drops below 10.
 - **Sky**: the real sun and the real weather (see below).

@@ -233,7 +233,7 @@ static void	situations_commit(void)
 	bip_commits(&b, 2, T0);
 	photo("17_baby_two_commits", &s, &b, 3, 15 * 60);
 	prepare(&b, &s, STAGE_ADULT);
-	b.xp = 3 * XP_PER_LEVEL - 5;
+	b.xp = 310 - 5;
 	s.x = 100;
 	scene_animate(&s, &b, T0);
 	bip_commits(&b, 1, T0);
@@ -284,7 +284,7 @@ static void	situations_adult(void)
 	prepare(&b, &s, STAGE_ADULT);
 	b.stage = STAGE_BABY;
 	b.xp = XP_ADULT;
-	bip_advance(&b, T0 + ADULT_AGE);
+	bip_advance(&b, T0 + MINUTE);
 	photo("12_adult_evolution", &s, &b, 3, 8 * 60);
 	prepare(&b, &s, STAGE_ADULT);
 	photo("13_sunrise", &s, &b, 50, 7 * 60 + 5);
