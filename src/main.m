@@ -650,7 +650,8 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	int	state;
 
 	state = _bip.stage + 4 * _bip.asleep + 8 * bip_sulks(&_bip)
-		+ 16 * bip_needs_care(&_bip) + 32 * _bip.egg_taps;
+		+ 16 * bip_needs_care(&_bip) + 32 * _bip.egg_taps
+		+ 256 * (bip_level(&_bip) >= CROWN_LEVEL);
 	if (state == _menu_state)
 		return ;
 	_menu_state = state;

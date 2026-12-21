@@ -49,7 +49,8 @@ Login Items (System Settings → General).
   the XP toward the next step, as a bar and as a percentage ("58%").
 - **Levels**: 0 before adulthood (the bar leads to adulthood), then 1. Each
   level takes 10 XP more than the one before (100 XP, then 110, 120…):
-  the bar starts over, the number blinks and Bip sparkles.
+  the bar starts over, the number blinks and Bip sparkles. From level 10,
+  Bip wears a crown instead of its antenna.
 - Time keeps passing while Bip is closed or the Mac sleeps; while you are
   away, no gauge drops below 10.
 - **Sky**: the real sun and the real weather (see below).

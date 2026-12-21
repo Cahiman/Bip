@@ -30,10 +30,10 @@
 #define ZOOM_SCENE		2
 #define RAIN_FRAMES		12
 #define ZOOM_SPRITE		10
-#define NB_SITUATIONS	28
+#define NB_SITUATIONS	31
 #define SPRITE_CELL		18		/* size of one cell of the sheet */
 #define SPRITES_PER_ROW	9
-#define NB_ICONS		6
+#define NB_ICONS		7
 #define FIREWORK_FRAMES	20		/* firework_sheet: one rocket frame by frame */
 #define FIREWORK_CELL	22
 #define SEPARATOR		0x3a3a40
@@ -266,6 +266,23 @@ static void	situations_weather(void)
 	g_weather = WEATHER_UNKNOWN;
 }
 
+/* Level 10: the crown, awake, happy and asleep */
+static void	situations_crown(void)
+{
+	t_bip	b;
+	t_scene	s;
+
+	prepare(&b, &s, STAGE_ADULT);
+	b.xp = 1360;
+	s.pause = 0;
+	s.x = 60;
+	photo("29_crowned_walking", &s, &b, 6, 11 * 60);
+	scene_touch(&s, &b, (int)s.x + 8, 10, T0);
+	photo("30_crowned_pat", &s, &b, 8, 15 * 60);
+	b.asleep = 1;
+	photo("31_crowned_asleep_night", &s, &b, 12, 23 * 60);
+}
+
 static void	situations_adult(void)
 {
 	t_bip	b;
@@ -322,6 +339,7 @@ static void	icon_sheet(void)
 		b.food = (i == 3) ? 20 : b.food;
 		b.happiness = (i == 4) ? 10 : b.happiness;
 		b.asleep = (i == 5);
+		b.xp = (i == 6) ? 1360 : b.xp;
 		scene_icon(&s, &b, (i == 2) ? 0 : 2, T0);
 		y = -1;
 		while (++y < ICON_HEIGHT)
@@ -452,6 +470,7 @@ int	main(int argc, char **argv)
 	situations_adult();
 	situations_commit();
 	situations_weather();
+	situations_crown();
 	scene_sheet();
 	day_sheet();
 	rain_frames();

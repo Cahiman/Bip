@@ -282,6 +282,169 @@ static const char *const	ADULT_SLEEP[] = {
 };
 
 /* ========================================================================== */
+/*  Crowned Bip: the adult from level 10 (16 × 16, a crown, no antenna)       */
+/* ========================================================================== */
+
+static const char *const	CROWNED_IDLE[] = {
+	"................",
+	".....Y.YY.Y.....",
+	".....YYYYYY.....",
+	".....YRYYRY.....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHWWWBBWWWBBk.",
+	"kBBBWNNBBWNNBBBk",
+	"kBBBWNNBBWNNBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBBMMBBBBBBk",
+	".kDBBBBBBBBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+
+static const char *const	CROWNED_WALK[] = {
+	"................",
+	".....Y.YY.Y.....",
+	".....YYYYYY.....",
+	".....YRYYRY.....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHWWWBBWWWBBk.",
+	"kBBBWNNBBWNNBBBk",
+	"kBBBWNNBBWNNBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBBMMBBBBBBk",
+	".kDBBBBBBBBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"....FF....FF....",
+	NULL
+};
+
+static const char *const	CROWNED_BLINK[] = {
+	"................",
+	".....Y.YY.Y.....",
+	".....YYYYYY.....",
+	".....YRYYRY.....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHBBBBBBBBBBk.",
+	"kBBBBBBBBBBBBBBk",
+	"kBBBkkkBBkkkBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBBMMBBBBBBk",
+	".kDBBBBBBBBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+
+static const char *const	CROWNED_EAT[] = {
+	"................",
+	".....Y.YY.Y.....",
+	".....YYYYYY.....",
+	".....YRYYRY.....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHWWWBBWWWBBk.",
+	"kBBBWNNBBWNNBBBk",
+	"kBBBWNNBBWNNBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBMMMMBBBBBk",
+	".kDBBBMMMMBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+
+static const char *const	CROWNED_PLAY[] = {
+	"................",
+	".....Y.YY.Y.....",
+	".....YYYYYY.....",
+	".....YRYYRY.....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHBNBBBBNBBBk.",
+	"kBBBNBNBBNBNBBBk",
+	"kBBBBBBBBBBBBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBMMMMBBBBBk",
+	".kDBBBBMMBBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+
+static const char *const	CROWNED_HAPPY[] = {
+	"................",
+	".....Y.YY.Y.....",
+	".....YYYYYY.....",
+	".....YRYYRY.....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHBNBBBBNBBBk.",
+	"kBBBNBNBBNBNBBBk",
+	"kBBBBBBBBBBBBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBMBBMBBBBBk",
+	".kDBBBBMMBBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+
+static const char *const	CROWNED_SULK[] = {
+	"................",
+	"......Y.YY.Y....",
+	"......YYYYYY....",
+	"......YRYYRY....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHkkkBBkkkBBk.",
+	"kBBBWWWBBWWWBBBk",
+	"kBBBWNNBBWNNBBBk",
+	"kBBBBBBBBBBBBBBk",
+	"kBBBBBBMMBBBBBBk",
+	".kDBBBMBBMBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+
+static const char *const	CROWNED_SLEEP[] = {
+	"................",
+	"......Y.YY.Y....",
+	"......YYYYYY....",
+	"......YRYYRY....",
+	".....kkkkkk.....",
+	"...kkBBBBBBkk...",
+	"..kBBBBBBBBBBk..",
+	".kBHHBBBBBBBBBk.",
+	".kBHBBBBBBBBBBk.",
+	"kBBBNBNBBNBNBBBk",
+	"kBBBBNBBBBNBBBBk",
+	"kBPPBBBBBBBBPPBk",
+	"kBBBBBBMBBBBBBBk",
+	".kDBBBBBBBBBBDk.",
+	"..kkDDDDDDDDkk..",
+	"...FF......FF...",
+	NULL
+};
+/* ========================================================================== */
 /*  Baby Bip (12 × 12, no antenna: it grows in adulthood)                     */
 /* ========================================================================== */
 
@@ -699,6 +862,11 @@ static const char *const *const	g_poses_adult[NB_POSES] = {
 	ADULT_PLAY, ADULT_HAPPY, ADULT_SULK, ADULT_SLEEP
 };
 
+static const char *const *const	g_poses_crowned[NB_POSES] = {
+	CROWNED_IDLE, CROWNED_WALK, CROWNED_BLINK, CROWNED_EAT,
+	CROWNED_PLAY, CROWNED_HAPPY, CROWNED_SULK, CROWNED_SLEEP
+};
+
 /* ========================================================================== */
 /*  Tiny font (3 × 6) for "+10xp"                                             */
 /* ========================================================================== */
@@ -749,6 +917,10 @@ static const t_named_sprite	g_sprites[] = {
 	{"adult_blink", ADULT_BLINK}, {"adult_eat", ADULT_EAT},
 	{"adult_play", ADULT_PLAY}, {"adult_happy", ADULT_HAPPY},
 	{"adult_sulk", ADULT_SULK}, {"adult_sleep", ADULT_SLEEP},
+	{"crowned_idle", CROWNED_IDLE}, {"crowned_walk", CROWNED_WALK},
+	{"crowned_blink", CROWNED_BLINK}, {"crowned_eat", CROWNED_EAT},
+	{"crowned_play", CROWNED_PLAY}, {"crowned_happy", CROWNED_HAPPY},
+	{"crowned_sulk", CROWNED_SULK}, {"crowned_sleep", CROWNED_SLEEP},
 	{"baby_idle", BABY_IDLE}, {"baby_walk", BABY_WALK},
 	{"baby_blink", BABY_BLINK}, {"baby_eat", BABY_EAT},
 	{"baby_play", BABY_PLAY}, {"baby_happy", BABY_HAPPY},

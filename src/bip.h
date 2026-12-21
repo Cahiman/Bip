@@ -72,6 +72,7 @@
 # define XP_PER_LEVEL				100		/* adult: XP from level 1 to 2… */
 # define XP_LEVEL_STEP				10		/* …and 10 more for each next one */
 # define MAX_LEVEL					9999
+# define CROWN_LEVEL				10		/* the adult gets its crown */
 
 /* ----- Mood ----- */
 # define SULK_THRESHOLD				15.0	/* sulks if a stat is below */

@@ -1143,9 +1143,57 @@ static void	test_level_up(void)
 	scene_init(&s, 7);
 	b.xp = XP_PER_LEVEL;
 	animate(&s, &b, 3, T0 + 100);
-	b.xp = 99 * XP_PER_LEVEL;
+	b.xp = 1180;
 	animate(&other, &b, 3, T0 + 100);
+	CHECK(bip_level(&b) == CROWN_LEVEL - 1);
 	CHECK(same_scenery(&s, &other, 0));
+}
+
+/* Red gems of the crown above Bip's eyes (rows 0 to 8), Bip at column 100 */
+static int	crown_gems(t_scene *s, const t_bip *b)
+{
+	scene_init(s, 8);
+	s->x = 100;
+	scene_draw(s, b, &g_noon);
+	return (count_pixels(s, 0xe8443e, 100, 0, 16, 9));
+}
+
+/* Red pixels of the Control Strip icon */
+static int	icon_gems(t_scene *s, const t_bip *b)
+{
+	int	count;
+	int	i;
+
+	scene_icon(s, b, 2, T0 + 100);
+	count = 0;
+	i = -1;
+	while (++i < ICON_WIDTH * ICON_HEIGHT)
+		count += (s->icon[i].a != 0 && s->icon[i].r == 0xe8
+				&& s->icon[i].g == 0x44 && s->icon[i].b == 0x3e);
+	return (count);
+}
+
+/* From level 10, the adult wears a crown instead of its antenna, in the
+** world and on the icon (asleep too; in the world, the lamp being off
+** dims its colors) */
+static void	test_crown(void)
+{
+	static t_scene	s;
+	t_bip			b;
+
+	printf("  crown from level 10\n");
+	CHECK(sprite_width(CROWNED_IDLE) == sprite_width(ADULT_IDLE));
+	CHECK(sprite_height(CROWNED_SLEEP) == sprite_height(ADULT_SLEEP));
+	b = baby();
+	b.stage = STAGE_ADULT;
+	b.xp = 1359;
+	CHECK(bip_level(&b) == CROWN_LEVEL - 1);
+	CHECK(crown_gems(&s, &b) == 0 && icon_gems(&s, &b) == 0);
+	b.xp = 1360;
+	CHECK(bip_level(&b) == CROWN_LEVEL);
+	CHECK(crown_gems(&s, &b) == 2 && icon_gems(&s, &b) == 2);
+	b.asleep = 1;
+	CHECK(icon_gems(&s, &b) == 2);
 }
 
 /* No magenta (color of an unknown letter); all opaque if asked, otherwise
@@ -1626,6 +1674,7 @@ int	main(void)
 	test_xp_text();
 	test_fireworks();
 	test_level_up();
+	test_crown();
 	test_render();
 	test_sun();
 	test_weather_codes();

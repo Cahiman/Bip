@@ -670,10 +670,13 @@ static const char *const	*egg_sprite(const t_bip *b)
 }
 
 /* The poses of the current stage (baby or adult) */
+/* The baby's poses, the adult's, or from level 10 the crowned adult's */
 static const char *const *const	*poses(const t_bip *b)
 {
 	if (b->stage == STAGE_BABY)
 		return (g_poses_baby);
+	if (bip_level(b) >= CROWN_LEVEL)
+		return (g_poses_crowned);
 	return (g_poses_adult);
 }
 
