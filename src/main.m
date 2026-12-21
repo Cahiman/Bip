@@ -7,7 +7,8 @@
 **   - forwards taps to the engine;
 **   - runs a timer: 10 frames/s when the world is visible, 2 otherwise;
 **   - reads ~/.bip/commits every second, saves every 30 s;
-**   - asks Open-Meteo for the real weather every 30 min;
+**   - finds where the Mac is (Location Services) and asks Open-Meteo for
+**     the real weather every 30 min;
 **   - handles the menu bar, sleep, screen lock and quitting.
 **
 ** Staying on screen relies on Apple's private APIs (the ones MTMR and Pock
@@ -17,6 +18,8 @@
 */
 
 #import <Cocoa/Cocoa.h>
+#import <CoreLocation/CoreLocation.h>
+#import <MapKit/MapKit.h>
 #include <dlfcn.h>
 #include <signal.h>
 #include <unistd.h>
@@ -38,6 +41,7 @@
 #define WEATHER_RETRY		(5 * 60)	/* after a failure (offline…) */
 #define WEATHER_EXPIRY		(3 * 3600)	/* older: weather unknown */
 #define WEATHER_TIMEOUT		20			/* seconds */
+#define LOCATE_INTERVAL		(30 * 60)	/* seconds between two positions */
 #define ZONE_TAB			"/usr/share/zoneinfo/zone.tab"
 
 /* Placement of the modal bar: 0 keeps the Control Strip */
@@ -55,10 +59,10 @@ static NSString *const	ID_ANCHOR = @"local.bip.anchor";
 
 /*
 ** Open-Meteo: free, no account, no key. Bip only sends the place, rounded
-** to about a kilometer.
+** to a tenth of a degree (about 10 km).
 */
 static NSString *const	WEATHER_URL = @"https://api.open-meteo.com/v1/forecast"
-	"?latitude=%.2f&longitude=%.2f&current=weather_code";
+	"?latitude=%.1f&longitude=%.1f&current=weather_code";
 
 static const char		*DFR_PATH =
 	"/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation";
@@ -206,6 +210,13 @@ static NSImage	*sharp_image(const t_color *pixels, int width, int height,
 		}]);
 }
 
+/* Same place once rounded like in the weather request */
+static BOOL	same_area(t_place a, t_place b)
+{
+	return (round(a.latitude * 10.0) == round(b.latitude * 10.0)
+		&& round(a.longitude * 10.0) == round(b.longitude * 10.0));
+}
+
 /* WMO code of the current weather in Open-Meteo's answer; -1 if none */
 static int	weather_code(NSData *data, NSURLResponse *response)
 {
@@ -236,9 +247,11 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 - (void)worldView:(WorldView *)view isVisible:(BOOL)visible;
 @end
 
-/* Shows the world's pixels (480 × 30 pt) and receives taps */
+/* Shows the world's pixels (480 × 30 pt), the fine text layer on top, and
+** receives taps */
 @interface WorldView : NSView
 @property (nonatomic, assign) const t_color					*pixels;
+@property (nonatomic, assign) const t_color					*textPixels;
 @property (nonatomic, weak) id<WorldViewDelegate>			delegate;
 @end
 
@@ -263,9 +276,12 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	CGImageRef	image;
 
 	(void)zone;
-	if (self.pixels == NULL)
+	if (self.pixels == NULL || self.textPixels == NULL)
 		return ;
 	image = image_cg(self.pixels, FB_WIDTH, FB_HEIGHT);
+	draw_sharp(image, self.bounds);
+	CGImageRelease(image);
+	image = image_cg(self.textPixels, FINE_WIDTH, FINE_HEIGHT);
 	draw_sharp(image, self.bounds);
 	CGImageRelease(image);
 }
@@ -300,7 +316,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 
 @interface AppDelegate : NSObject
 	<NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate,
-	WorldViewDelegate>
+	CLLocationManagerDelegate, WorldViewDelegate>
 @end
 
 @implementation AppDelegate
@@ -315,6 +331,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 
 	/* What is on screen, to only redraw what changed */
 	t_color					_shown_world[FB_HEIGHT * FB_WIDTH];
+	t_color					_shown_text[FINE_HEIGHT * FINE_WIDTH];
 	t_color					_shown_icon[ICON_HEIGHT * ICON_WIDTH];
 	unsigned long			_icon_frames;
 	unsigned long			_ticks;
@@ -322,7 +339,12 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 
 	/* Real sky: where the Mac is, and the last forecast */
 	t_place					_place;
-	NSString				*_place_name;	/* nil: place guessed */
+	NSString				*_place_name;	/* for the menu; nil: guessed */
+	BOOL					_place_from_file;	/* ~/.bip/location */
+	BOOL					_located;		/* Location Services answered */
+	time_t					_located_at;	/* last position asked */
+	CLLocationManager		*_locator;
+	MKReverseGeocodingRequest	*_geocoding;	/* city name being found */
 	t_weather				_weather;
 	time_t					_weather_time;	/* of the last forecast */
 	time_t					_weather_asked;	/* last request */
@@ -393,9 +415,12 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 /* ----- Place and weather ------------------------------------------------ */
 
 /*
-** Where the Mac is: ~/.bip/location if it exists ("48.85 2.35"), otherwise
-** the main city of the time zone. Without either, a guess from the time
-** zone's offset: the sun is about right, and the weather is not asked.
+** Where the Mac is, from the most precise source at hand:
+**   1. ~/.bip/location, if it exists ("48.85 2.35");
+**   2. Location Services, once they have answered (see startLocating);
+**   3. the main city of the time zone;
+**   4. a guess from the time zone's offset: the sun is about right, and
+**      the weather is not asked.
 */
 - (void)findPlace
 {
@@ -404,9 +429,11 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 
 	[NSTimeZone resetSystemTimeZone];
 	zone = NSTimeZone.systemTimeZone;
-	_place_name = @"~/.bip/location";
-	if (bip_path(path, sizeof(path), "location") == 0
-		&& place_read(&_place, path) == 0)
+	_place_from_file = (bip_path(path, sizeof(path), "location") == 0
+		&& place_read(&_place, path) == 0);
+	if (_place_from_file)
+		_place_name = @"~/.bip/location";
+	if (_place_from_file || _located)
 		return ;
 	_place_name = zone.name;
 	if (place_from_zone(&_place, zone.name.UTF8String, ZONE_TAB) == 0)
@@ -415,6 +442,97 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	_place.latitude = 45.0;
 	_place.longitude = (zone.secondsFromGMT
 			- zone.daylightSavingTimeOffset) / 240.0;
+}
+
+/*
+** Location Services: the Mac's position (from Wi-Fi), as in Maps. macOS
+** asks the user once; until then, or if refused, the time zone's city
+** stays. When ~/.bip/location exists, it wins and nothing is asked.
+*/
+- (void)startLocating
+{
+	if (_place_from_file)
+		return ;
+	_locator = [[CLLocationManager alloc] init];
+	_locator.delegate = self;
+	_locator.desiredAccuracy = kCLLocationAccuracyKilometer;
+	if (_locator.authorizationStatus == kCLAuthorizationStatusNotDetermined)
+		[_locator requestWhenInUseAuthorization];
+}
+
+/* Every 30 min, and right after a wake: the Mac may have traveled */
+- (void)locate:(time_t)now
+{
+	if (_locator == nil
+		|| (now - _located_at < LOCATE_INTERVAL && now >= _located_at))
+		return ;
+	_located_at = now;
+	if (_locator.authorizationStatus == kCLAuthorizationStatusAuthorizedAlways)
+		[_locator requestLocation];
+}
+
+/* CLLocationManagerDelegate: permission given (or taken back) */
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager
+{
+	(void)manager;
+	_located_at = 0;
+}
+
+/* CLLocationManagerDelegate: here is the Mac. In a new area (more than
+** about 10 km away), the forecast and the city name are asked again. */
+- (void)locationManager:(CLLocationManager *)manager
+	didUpdateLocations:(NSArray<CLLocation *> *)locations
+{
+	CLLocation	*where;
+	t_place		place;
+
+	(void)manager;
+	where = locations.lastObject;
+	if (where == nil || where.horizontalAccuracy < 0 || _place_from_file)
+		return ;
+	place.latitude = where.coordinate.latitude;
+	place.longitude = where.coordinate.longitude;
+	if (!_located || !same_area(place, _place))
+	{
+		_place_name = @"your location";
+		_weather_asked = 0;
+		[self findCity:place];
+	}
+	_place = place;
+	_located = YES;
+}
+
+- (void)locationManager:(CLLocationManager *)manager
+	didFailWithError:(NSError *)error
+{
+	(void)manager;
+	NSLog(@"No position from Location Services (%@): the sky stays "
+		"where it was.", error.localizedDescription);
+}
+
+/* The city's name, for the menu: Apple Maps (MapKit) gets the position
+** rounded to about a kilometer */
+- (void)findCity:(t_place)place
+{
+	CLLocation	*rounded;
+
+	rounded = [[CLLocation alloc]
+		initWithLatitude:round(place.latitude * 100.0) / 100.0
+		longitude:round(place.longitude * 100.0) / 100.0];
+	_geocoding = [[MKReverseGeocodingRequest alloc] initWithLocation:rounded];
+	[_geocoding getMapItemsWithCompletionHandler:
+		^(NSArray<MKMapItem *> *items, NSError *error) {
+			NSString	*city;
+
+			(void)error;
+			city = items.firstObject.addressRepresentations.cityName;
+			dispatch_async(dispatch_get_main_queue(), ^{
+				if (city.length == 0)
+					return ;
+				self->_place_name = city;
+				fprintf(stderr, "Sky of %s.\n", city.UTF8String);
+			});
+		}];
 }
 
 - (void)createSession
@@ -485,10 +603,14 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	return (sky);
 }
 
-/* Moved to another time zone: new place, new forecast */
+/* Moved to another time zone: new place, new forecast (with Location
+** Services, they will tell where the Mac now is) */
 - (void)timeZoneChanged:(NSNotification *)notification
 {
 	(void)notification;
+	_located_at = 0;
+	if (_located)
+		return ;
 	[self findPlace];
 	_weather_time = 0;
 	_weather_asked = 0;
@@ -503,9 +625,11 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 
 	sky = [self skyAt:time(NULL)];
 	scene_draw(&_scene, &_bip, &sky);
-	if (memcmp(_shown_world, _scene.pixels, sizeof(_shown_world)) == 0)
+	if (memcmp(_shown_world, _scene.pixels, sizeof(_shown_world)) == 0
+		&& memcmp(_shown_text, _scene.text, sizeof(_shown_text)) == 0)
 		return ;
 	memcpy(_shown_world, _scene.pixels, sizeof(_shown_world));
+	memcpy(_shown_text, _scene.text, sizeof(_shown_text));
 	_view.needsDisplay = YES;
 }
 
@@ -571,6 +695,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	now = time(NULL);
 	bip_advance(&_bip, now);
 	[self readCommits:now];
+	[self locate:now];
 	[self askWeather:now];
 	if (now - _last_save >= SAVE_INTERVAL)
 		[self saveBip];
@@ -616,6 +741,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	_view = [[WorldView alloc] initWithFrame:
 		NSMakeRect(0, 0, WORLD_WIDTH_PT, WORLD_HEIGHT_PT)];
 	_view.pixels = _shown_world;
+	_view.textPixels = _shown_text;
 	_view.delegate = self;
 	_world = [[NSTouchBar alloc] init];
 	_world.delegate = self;
@@ -794,6 +920,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	if (!_mac_asleep)
 		return ;
 	_mac_asleep = NO;
+	_located_at = 0;
 	bip_advance(&_bip, time(NULL));
 	if (!_locked)
 		[self restoreTouchBar];
@@ -834,6 +961,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	check_private_apis();
 	[self loadBip];
 	[self findPlace];
+	[self startLocating];
 	[self createSession];
 	[self preventAppNap];
 	g_show_close_box(YES);

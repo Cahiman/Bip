@@ -280,12 +280,20 @@ int				place_from_zone(t_place *place, const char *zone,
 # define FB_WIDTH			320
 # define FB_HEIGHT			20
 # define PT_PER_PIXEL		1.5
+
+/*
+** A finer layer for the small text of the gauges, drawn over the world:
+** 3 fine pixels for 2 world pixels (a fine pixel is 1 pt, 2 pixels of the
+** Touch Bar's screen). Transparent, except for the text.
+*/
+# define FINE_WIDTH			(FB_WIDTH * 3 / 2)
+# define FINE_HEIGHT		(FB_HEIGHT * 3 / 2)
 # define NB_BUTTONS			3			/* apple, ball, lamp */
 # define BUTTON_WIDTH		28
-# define GAUGES_WIDTH		32
+# define GAUGES_WIDTH		40
 # define BUTTONS_START		(FB_WIDTH - NB_BUTTONS * BUTTON_WIDTH)
 # define GAUGES_START		(BUTTONS_START - GAUGES_WIDTH)
-# define SCENERY_WIDTH		GAUGES_START	/* columns 0 to 203 */
+# define SCENERY_WIDTH		GAUGES_START	/* columns 0 to 195 */
 
 /* Control Strip icon */
 # define ICON_WIDTH			22
@@ -325,6 +333,7 @@ typedef struct s_rocket
 typedef struct s_scene
 {
 	t_color			pixels[FB_HEIGHT * FB_WIDTH];	/* the world */
+	t_color			text[FINE_HEIGHT * FINE_WIDTH];	/* the fine layer */
 	t_color			icon[ICON_HEIGHT * ICON_WIDTH];
 	unsigned long	image;			/* frames animated since launch */
 	double			x;				/* Bip's left column */
@@ -351,7 +360,8 @@ void			scene_init(t_scene *s, uint32_t seed);
 /* Moves the animation forward one frame: Bip walks, stops, reacts */
 void			scene_animate(t_scene *s, const t_bip *b, time_t now);
 
-/* Draws the world into s->pixels, under the given sky */
+/* Draws the world into s->pixels, under the given sky, and the gauges'
+** small text into s->text */
 void			scene_draw(t_scene *s, const t_bip *b, const t_sky *sky);
 
 /* Draws the icon into s->icon, on a transparent background
@@ -362,6 +372,10 @@ void			scene_icon(t_scene *s, const t_bip *b, unsigned long image,
 /* A tap in logical coordinates: button, poop, Bip, or nothing */
 t_result		scene_touch(t_scene *s, t_bip *b, int x, int y,
 					time_t now);
+
+/* Text right of the XP bar: "58%", the progress toward the next step
+** (empty for the egg) */
+void			xp_label(const t_bip *b, char *text, size_t size);
 
 /* Drawing tools, also used by make preview */
 void			canvas_sprite(t_canvas *t, const char *const *sprite,

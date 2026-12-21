@@ -25,5 +25,10 @@
 	<!-- No Dock icon and no app menu -->
 	<key>LSUIElement</key>
 	<true/>
+	<!-- Shown by macOS when Bip asks for the Mac's position -->
+	<key>NSLocationUsageDescription</key>
+	<string>Bip draws the real sun and weather of where you are.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Bip draws the real sun and weather of where you are.</string>
 </dict>
 </plist>

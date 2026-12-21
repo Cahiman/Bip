@@ -696,14 +696,14 @@ static void	test_font(void)
 				"glyph 3 × 6 in '#' and '.'", __LINE__);
 		i++;
 	}
-	expected_chars = "+0123456789xp";
+	expected_chars = "+%0123456789xp";
 	while (*expected_chars != '\0')
 	{
 		found = 0;
 		i = 0;
 		while (i < sizeof(g_font) / sizeof(g_font[0]))
 			found |= (g_font[i++].ch == *expected_chars);
-		check(found, "glyph present for \"+Nxp\"", __LINE__);
+		check(found, "glyph present for \"+Nxp\" and \"58%\"", __LINE__);
 		expected_chars++;
 	}
 }
@@ -776,6 +776,55 @@ static int	count_pixels(const t_scene *s, uint32_t rgb, int x, int y,
 	return (count);
 }
 
+/* Pixels of a color in the fine text layer */
+static int	count_text(const t_scene *s, uint32_t rgb, int x, int y,
+				int width, int height)
+{
+	t_color	c;
+	int		count;
+	int		i;
+	int		j;
+
+	count = 0;
+	j = y - 1;
+	while (++j < y + height)
+	{
+		i = x - 1;
+		while (++i < x + width)
+		{
+			c = s->text[j * FINE_WIDTH + i];
+			count += (c.a != 0 && c.r == ((rgb >> 16) & 0xff)
+					&& c.g == ((rgb >> 8) & 0xff) && c.b == (rgb & 0xff));
+		}
+	}
+	return (count);
+}
+
+/* Any text pixel in a rectangle of the fine layer */
+static int	any_text(const t_scene *s, int x, int y, int width, int height)
+{
+	int	i;
+	int	j;
+
+	j = y - 1;
+	while (++j < y + height)
+	{
+		i = x - 1;
+		while (++i < x + width)
+			if (s->text[j * FINE_WIDTH + i].a != 0)
+				return (1);
+	}
+	return (0);
+}
+
+/* The gauges' panel in the fine layer, its right half (the percentages)
+** and the rows of each of its 4 lines of text */
+#define FINE_PANEL		(GAUGES_START * 3 / 2)
+#define FINE_PANEL_W	(GAUGES_WIDTH * 3 / 2)
+#define FINE_PERCENT	(FINE_PANEL + FINE_PANEL_W / 2)
+
+static const int	g_lines[4][2] = {{0, 8}, {8, 8}, {16, 8}, {24, 6}};
+
 /* The XP bar is the 4th gauge; its middle row is counted */
 #define XP_ROW	(FB_HEIGHT - 3)
 
@@ -786,11 +835,12 @@ static int	xp_bar_pixels(t_scene *s, const t_bip *b)
 	return (count_pixels(s, XP_BAR, GAUGES_START, XP_ROW, GAUGES_WIDTH, 1));
 }
 
-/* Pixels of the level number (below the gauge icons) */
+/* Pixels of the level number (below the gauge icons, fine layer) */
 static int	level_number_pixels(t_scene *s, const t_bip *b)
 {
 	scene_draw(s, b, &g_noon);
-	return (count_pixels(s, XP_TEXT, GAUGES_START, FB_HEIGHT - 5, 7, 5));
+	return (count_text(s, XP_TEXT, FINE_PANEL, g_lines[3][0], 10,
+			g_lines[3][1]));
 }
 
 /* Baby: the bar leads to adulthood; adult: it starts over at every
@@ -808,7 +858,7 @@ static void	test_xp_bar(void)
 	b = baby();
 	b.xp = XP_ADULT;
 	full = xp_bar_pixels(&s, &b);
-	CHECK(full >= 20);
+	CHECK(full >= 10);
 	b.xp = XP_ADULT / 2;
 	CHECK(xp_bar_pixels(&s, &b) == full / 2);
 	b.xp = XP_ADULT * 3;
@@ -826,6 +876,103 @@ static void	test_xp_bar(void)
 	b.xp = 150 * XP_PER_LEVEL;
 	CHECK(level_number_pixels(&s, &b) == level_number_pixels(&s,
 			&(t_bip){.stage = STAGE_ADULT, .xp = 99 * XP_PER_LEVEL}));
+}
+
+/* Text of the XP gauge for a stage and an amount of XP */
+static const char	*label(int stage, int xp)
+{
+	static char	text[16];
+	t_bip		b;
+
+	b = baby();
+	b.stage = stage;
+	b.xp = xp;
+	xp_label(&b, text, sizeof(text));
+	return (text);
+}
+
+/* Pixels of a color among the percentages of one line (0 to 3) */
+static int	percent_pixels(t_scene *s, const t_bip *b, int line, uint32_t rgb)
+{
+	scene_draw(s, b, &g_noon);
+	return (count_text(s, rgb, FINE_PERCENT, g_lines[line][0],
+			FINE_PANEL_W / 2, g_lines[line][1]));
+}
+
+/* First column of the percentage of a line, in world pixels */
+static int	percent_column(const t_scene *s, int line)
+{
+	int	x;
+
+	x = FINE_PERCENT;
+	while (x < FINE_PANEL + FINE_PANEL_W
+		&& !any_text(s, x, g_lines[line][0], 1, g_lines[line][1]))
+		x++;
+	return (x * 2 / 3);
+}
+
+/* "58%" right of the XP bar: it follows every gain of a whole percent,
+** and never covers the bar, not even "100%" */
+static void	test_xp_label(void)
+{
+	static t_scene	s;
+	static t_scene	other;
+	t_bip			b;
+
+	printf("  XP percentage\n");
+	CHECK(strcmp(label(STAGE_EGG, 0), "") == 0);
+	CHECK(strcmp(label(STAGE_BABY, 0), "0%") == 0);
+	CHECK(strcmp(label(STAGE_BABY, 58), "58%") == 0);
+	CHECK(strcmp(label(STAGE_BABY, 138), "100%") == 0);
+	CHECK(strcmp(label(STAGE_ADULT, 258), "58%") == 0);
+	CHECK(strcmp(label(STAGE_ADULT, 300), "0%") == 0);
+	CHECK(strcmp(label(STAGE_ADULT, 199), "99%") == 0);
+	scene_init(&s, 5);
+	scene_init(&other, 5);
+	bip_new(&b, T0, 5);
+	CHECK(percent_pixels(&s, &b, 3, XP_TEXT) == 0);
+	b = baby();
+	b.xp = 58;
+	scene_draw(&s, &b, &g_noon);
+	b.xp = 59;
+	scene_draw(&other, &b, &g_noon);
+	CHECK(memcmp(s.text, other.text, sizeof(s.text)) != 0);
+	CHECK(percent_pixels(&s, &b, 3, XP_TEXT) > 10);
+	b.xp = 138;
+	CHECK(percent_pixels(&s, &b, 3, XP_TEXT) > 20);
+	CHECK(count_pixels(&s, XP_BAR, percent_column(&s, 3), FB_HEIGHT - 5,
+			GAUGES_START + GAUGES_WIDTH - percent_column(&s, 3), 5) == 0);
+}
+
+/* Food, happiness and energy also show "58%", in their bar's color, in
+** smaller text: the 4 lines never touch, and "100%" stays in the panel */
+static void	test_gauge_percent(void)
+{
+	static t_scene	s;
+	static t_scene	other;
+	t_bip			b;
+
+	printf("  gauges in %%\n");
+	scene_init(&s, 6);
+	scene_init(&other, 6);
+	b = baby();
+	b.food = 100.0;
+	b.happiness = 45.0;
+	b.energy = 10.0;
+	b.xp = 138;
+	CHECK(percent_pixels(&s, &b, 0, GAUGE_HIGH) > 15);
+	CHECK(percent_pixels(&s, &b, 1, GAUGE_MEDIUM) > 5);
+	CHECK(percent_pixels(&s, &b, 2, GAUGE_LOW) > 5);
+	CHECK(!any_text(&s, FINE_PANEL + FINE_PANEL_W - 1, 0, 1, FINE_HEIGHT));
+	CHECK(!any_text(&s, FINE_PANEL, 6, FINE_PANEL_W, 2));
+	CHECK(!any_text(&s, FINE_PANEL, 14, FINE_PANEL_W, 2));
+	CHECK(!any_text(&s, FINE_PANEL, 21, FINE_PANEL_W, 3));
+	CHECK(!any_text(&s, 0, 0, FINE_PANEL, FINE_HEIGHT));
+	b.food = 70.0;
+	scene_draw(&s, &b, &g_noon);
+	b.food = 71.0;
+	scene_draw(&other, &b, &g_noon);
+	CHECK(memcmp(s.text, other.text, sizeof(s.text)) != 0);
 }
 
 /* Animates n frames at the given time, then draws */
@@ -854,7 +1001,7 @@ static void	test_xp_text(void)
 	CHECK(s.xp_shown == XP_ACTION);
 	CHECK(count_pixels(&s, XP_TEXT, 0, 0, SCENERY_WIDTH, FB_HEIGHT) > 0);
 	CHECK(count_pixels(&s, XP_FLASH_BACKGROUND, GAUGES_START, XP_ROW,
-			GAUGES_WIDTH, 1) >= 20);
+			GAUGES_WIDTH, 1) >= 5);
 	animate(&s, &b, 20, T0);
 	CHECK(count_pixels(&s, XP_TEXT, 0, 0, SCENERY_WIDTH, FB_HEIGHT) == 0);
 	bip_commits(&b, 2, T0 + 1);
@@ -1061,6 +1208,7 @@ static void	test_render(void)
 			scene_icon(&s, &b, (unsigned long)image, T0 + image / 10);
 			tidy = tidy && s.x >= 0 && s.x <= SCENERY_WIDTH - 10
 				&& clean_image(s.pixels, FB_WIDTH * FB_HEIGHT, 1)
+				&& clean_image(s.text, FINE_WIDTH * FINE_HEIGHT, 0)
 				&& clean_image(s.icon, ICON_WIDTH * ICON_HEIGHT, 0);
 		}
 	}
@@ -1259,6 +1407,20 @@ static int	luma(t_color c)
 	return (c.r + c.g + c.b);
 }
 
+/* Sum of the luma of a row, left of the egg (150 pixels): a few
+** raindrops do not change it much */
+static int	row_luma(const t_scene *s, int y)
+{
+	int	x;
+	int	sum;
+
+	sum = 0;
+	x = -1;
+	while (++x < 150)
+		sum += luma(pixel(s, x, y));
+	return (sum);
+}
+
 /* By day the sky is clearly blue, even more when it is sunny; clouds and
 ** rain make it greyer and darker; orange at sunrise, black at night */
 static void	test_sky_colors(void)
@@ -1267,6 +1429,7 @@ static void	test_sky_colors(void)
 	t_color			c;
 	t_color			sunny;
 	t_color			cloudy;
+	int				grey;
 
 	printf("  sky colors\n");
 	draw_under(&s, g_noon, 0);
@@ -1278,8 +1441,9 @@ static void	test_sky_colors(void)
 	draw_under(&s, sky_with(WEATHER_OVERCAST, 40.0), 0);
 	cloudy = pixel(&s, 1, 0);
 	CHECK(cloudy.b - cloudy.r < 60);
+	grey = row_luma(&s, 0);
 	draw_under(&s, sky_with(WEATHER_STORM, 40.0), 0);
-	CHECK(luma(pixel(&s, 1, 0)) < luma(cloudy));
+	CHECK(row_luma(&s, 0) < grey);
 	draw_under(&s, sky_with(WEATHER_FOG, 40.0), 0);
 	c = pixel(&s, 1, 0);
 	CHECK(abs(c.r - c.b) < 25 && luma(c) > 300);
@@ -1434,6 +1598,8 @@ int	main(void)
 	test_sprites();
 	test_touch();
 	test_xp_bar();
+	test_xp_label();
+	test_gauge_percent();
 	test_xp_text();
 	test_fireworks();
 	test_level_up();

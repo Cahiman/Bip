@@ -17,7 +17,7 @@ SIGNED		= $(APP)/Contents/_CodeSignature/CodeResources
 CC			= clang
 CFLAGS		= -Wall -Wextra -Werror -O2 -MMD -MP
 OBJCFLAGS	= $(CFLAGS) -fobjc-arc
-LDFLAGS		= -framework Cocoa
+LDFLAGS		= -framework Cocoa -framework CoreLocation -framework MapKit
 
 # Pure C engine (testable on its own) + Objective-C layer
 SRCS_C		= src/bip.c src/save.c src/render.c src/sky.c

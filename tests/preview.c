@@ -5,10 +5,13 @@
 **   - one image per situation (egg, baby eating, adult at night, rain…);
 **   - scene_sheet: all the situations, one below the other;
 **   - day_sheet: a sunny day in Paris, every half hour;
+**   - rain_frames: 12 frames of rain in a row;
 **   - icon_sheet: the Control Strip icon in several states;
 **   - firework_sheet: one rocket, frame by frame;
 **   - sprite_sheet: every sprite of sprites.h, much enlarged.
-** The images are PPM files; make preview converts them to PNG.
+** The images are PPM files; make preview converts them to PNG. Scenes are
+** shown as on the Touch Bar's screen: 3 pixels per world pixel, 2 per
+** pixel of the fine text layer.
 */
 
 #include <stdio.h>
@@ -20,8 +23,12 @@
 #define PREVIEW_DAY		((time_t)1776211200)	/* 2026-04-15 at 0:00 UTC */
 #define PARIS_OFFSET	(2 * 3600)				/* summer time */
 #define DAY_STEPS		40						/* day_sheet: 4:00 to 23:30 */
-#define ZOOM_SCENE		6
-#define ZOOM_SHEET		4
+#define SCREEN_WIDTH	(FB_WIDTH * 3)
+#define SCREEN_HEIGHT	(FB_HEIGHT * 3)
+#define SCREEN_GAP		3		/* separator rows between two screens */
+#define SCREEN_SIZE		((SCREEN_HEIGHT + SCREEN_GAP) * SCREEN_WIDTH)
+#define ZOOM_SCENE		2
+#define RAIN_FRAMES		12
 #define ZOOM_SPRITE		10
 #define NB_SITUATIONS	28
 #define SPRITE_CELL		18		/* size of one cell of the sheet */
@@ -34,8 +41,8 @@
 static const char	*g_dir;
 static t_weather	g_weather;	/* weather of the next photos */
 
-/* Situations sheet: each scene + one separator row */
-static t_color	g_sheet[NB_SITUATIONS * (FB_HEIGHT + 1) * FB_WIDTH];
+/* Situations sheet: each scene + a separator */
+static t_color	g_sheet[NB_SITUATIONS * SCREEN_SIZE];
 static int		g_nb_scenes;
 
 /* ========================================================================== */
@@ -101,25 +108,56 @@ static t_sky	sky_at(int minutes)
 	return (sky);
 }
 
+/* Puts the scene, as the Touch Bar shows it, at place "index" of a stack
+** of screens (the world, then the fine text layer on top) */
+static void	stack_screen(t_color *stack, int index, const t_scene *s)
+{
+	t_color	*screen;
+	t_color	c;
+	int		x;
+	int		y;
+
+	screen = stack + index * SCREEN_SIZE;
+	y = -1;
+	while (++y < SCREEN_HEIGHT)
+	{
+		x = -1;
+		while (++x < SCREEN_WIDTH)
+		{
+			c = s->text[(y / 2) * FINE_WIDTH + x / 2];
+			if (c.a == 0)
+				c = s->pixels[(y / 3) * FB_WIDTH + x / 3];
+			screen[y * SCREEN_WIDTH + x] = c;
+		}
+	}
+	fill(screen + SCREEN_HEIGHT * SCREEN_WIDTH, SCREEN_GAP * SCREEN_WIDTH,
+		SEPARATOR);
+}
+
+/* Writes the first "count" screens of a stack */
+static void	write_stack(const char *name, t_color *stack, int count,
+				int zoom)
+{
+	t_canvas	t;
+
+	t.pixels = stack;
+	t.width = SCREEN_WIDTH;
+	t.height = count * (SCREEN_HEIGHT + SCREEN_GAP) - SCREEN_GAP;
+	write_ppm(name, &t, zoom);
+}
+
 /* Animates n frames, draws, exports and adds to the sheet */
 static void	photo(const char *name, t_scene *s, t_bip *b, int images,
 				int minutes)
 {
-	t_canvas		t;
-	t_color	*line;
-	t_sky			sky;
+	t_sky	sky;
 
 	while (images-- > 0)
 		scene_animate(s, b, b->last_update);
 	sky = sky_at(minutes);
 	scene_draw(s, b, &sky);
-	t.pixels = s->pixels;
-	t.width = FB_WIDTH;
-	t.height = FB_HEIGHT;
-	write_ppm(name, &t, ZOOM_SCENE);
-	line = g_sheet + g_nb_scenes * (FB_HEIGHT + 1) * FB_WIDTH;
-	memcpy(line, s->pixels, sizeof(s->pixels));
-	fill(line + FB_HEIGHT * FB_WIDTH, FB_WIDTH, SEPARATOR);
+	stack_screen(g_sheet, g_nb_scenes, s);
+	write_stack(name, g_sheet + g_nb_scenes * SCREEN_SIZE, 1, ZOOM_SCENE);
 	g_nb_scenes++;
 }
 
@@ -260,12 +298,7 @@ static void	situations_adult(void)
 
 static void	scene_sheet(void)
 {
-	t_canvas	t;
-
-	t.pixels = g_sheet;
-	t.width = FB_WIDTH;
-	t.height = g_nb_scenes * (FB_HEIGHT + 1);
-	write_ppm("scene_sheet", &t, ZOOM_SHEET);
+	write_stack("scene_sheet", g_sheet, g_nb_scenes, 1);
 }
 
 /* The icon in several states, side by side */
@@ -340,10 +373,9 @@ static void	firework_sheet(void)
 /* A sunny day, from 4:00 to 23:30, every half hour */
 static void	day_sheet(void)
 {
-	static t_color	pixels[DAY_STEPS * (FB_HEIGHT + 1) * FB_WIDTH];
+	static t_color	stack[DAY_STEPS * SCREEN_SIZE];
+	static t_scene	s;
 	t_bip			b;
-	t_scene			s;
-	t_canvas		t;
 	t_sky			sky;
 	int				i;
 
@@ -355,16 +387,34 @@ static void	day_sheet(void)
 	{
 		sky = sky_at(4 * 60 + i * 30);
 		scene_draw(&s, &b, &sky);
-		memcpy(pixels + i * (FB_HEIGHT + 1) * FB_WIDTH, s.pixels,
-			sizeof(s.pixels));
-		fill(pixels + (i * (FB_HEIGHT + 1) + FB_HEIGHT) * FB_WIDTH,
-			FB_WIDTH, SEPARATOR);
+		stack_screen(stack, i, &s);
 	}
 	g_weather = WEATHER_UNKNOWN;
-	t.pixels = pixels;
-	t.width = FB_WIDTH;
-	t.height = DAY_STEPS * (FB_HEIGHT + 1);
-	write_ppm("day_sheet", &t, ZOOM_SHEET);
+	write_stack("day_sheet", stack, DAY_STEPS, 1);
+}
+
+/* Rain, frame after frame: each drop at its own pace */
+static void	rain_frames(void)
+{
+	static t_color	stack[RAIN_FRAMES * SCREEN_SIZE];
+	static t_scene	s;
+	t_bip			b;
+	t_sky			sky;
+	int				i;
+
+	prepare(&b, &s, STAGE_ADULT);
+	s.x = 150;
+	g_weather = WEATHER_RAIN;
+	sky = sky_at(13 * 60);
+	i = -1;
+	while (++i < RAIN_FRAMES)
+	{
+		s.image++;
+		scene_draw(&s, &b, &sky);
+		stack_screen(stack, i, &s);
+	}
+	g_weather = WEATHER_UNKNOWN;
+	write_stack("rain_frames", stack, RAIN_FRAMES, 1);
 }
 
 /* Every sprite of sprites.h on a grid */
@@ -404,6 +454,7 @@ int	main(int argc, char **argv)
 	situations_weather();
 	scene_sheet();
 	day_sheet();
+	rain_frames();
 	icon_sheet();
 	firework_sheet();
 	sprite_sheet();

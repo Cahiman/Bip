@@ -34,6 +34,8 @@
 #define GAUGE_MEDIUM_MIN	60.0	/* yellow below, red below 30 */
 #define GAUGE_SPACING		5		/* rows between two bars */
 #define MAX_SHOWN_LEVEL		99		/* two digits at most */
+#define PERCENT_WIDTH		10		/* "100%" in the fine layer */
+#define BAR_LENGTH			(GAUGE_LENGTH - PERCENT_WIDTH - 2)
 #define XP_FLASH_FRAMES		4		/* frames where the bar lights up */
 #define LEVEL_UP_FRAMES		20		/* a level-up lasts 2 s */
 #define TEXT_FRAMES			15		/* "+10xp" stays 1.5 s… */
@@ -46,8 +48,8 @@
 #define NB_CLOUDS			8
 #define ORB_SINK			4.0		/* degrees under the horizon per height */
 #define SLEEP_LIGHT			70		/* percent of light left, lamp off */
-#define RAIN_SPEED			2		/* pixels per frame */
-#define SNOW_SLOWNESS		3		/* frames per pixel */
+#define RAIN_PAUSE			12		/* frames, at most, between two falls */
+#define SNOW_SLOWNESS		3		/* frames per pixel, at least */
 #define LIGHTNING_PERIOD	83		/* frames between two flashes */
 #define LIGHTNING_FRAMES	2
 #define LIGHTNING_GLOW		0.55	/* how white the sky turns */
@@ -294,10 +296,10 @@ static const t_look	g_looks[] = {
 	[WEATHER_PARTLY_CLOUDY] = {100, 100, 4, 100, 0, 0, 1, 50},
 	[WEATHER_OVERCAST] = {30, 85, 8, 80, 0, 0, 0, 0},
 	[WEATHER_FOG] = {15, 95, 0, 0, 0, 0, 0, 0},
-	[WEATHER_DRIZZLE] = {30, 80, 6, 70, 14, 0, 0, 0},
-	[WEATHER_RAIN] = {25, 70, 8, 60, 32, 0, 0, 0},
+	[WEATHER_DRIZZLE] = {30, 80, 6, 70, 18, 0, 0, 0},
+	[WEATHER_RAIN] = {25, 70, 8, 60, 45, 0, 0, 0},
 	[WEATHER_SNOW] = {20, 95, 6, 90, 0, 36, 0, 0},
-	[WEATHER_STORM] = {20, 55, 8, 45, 40, 0, 0, 0},
+	[WEATHER_STORM] = {20, 55, 8, 45, 60, 0, 0, 0},
 };
 
 /* Clouds: small (1) or big (0), starting column, frames per pixel moved,
@@ -464,48 +466,73 @@ static void	draw_clouds(t_canvas *t, const t_look *look, double light,
 	}
 }
 
-/* Raindrops: two-pixel streaks falling fast, pushed left by the wind */
+/* A random-looking number for a pair (a raindrop, one of its falls):
+** always the same for the same pair, so nothing has to be kept */
+static unsigned long	noise(int a, unsigned long b)
+{
+	uint32_t	h;
+
+	h = (uint32_t)a * 0x9e3779b1u ^ ((uint32_t)b + 0x7f4a7c15u);
+	h ^= h >> 16;
+	h *= 0x85ebca6bu;
+	h ^= h >> 13;
+	h *= 0xc2b2ae35u;
+	h ^= h >> 16;
+	return (h);
+}
+
+/*
+** Raindrops: two-pixel streaks pushed left by the wind. Each drop has its
+** own speed (2 or 3 pixels per frame), its own pause before falling again
+** and a new random column at every fall: the rain never falls in step.
+*/
 static void	draw_rain(t_canvas *t, int drops, double light,
 				unsigned long image)
 {
-	t_color	c;
-	int		i;
-	int		x;
-	int		y;
+	t_color			c;
+	unsigned long	period;
+	unsigned long	time;
+	int				i;
+	int				y;
 
 	c = mix(rgb(RAIN_NIGHT), rgb(RAIN_DAY), light);
-	i = 0;
-	while (i < drops)
+	i = -1;
+	while (++i < drops)
 	{
-		y = (int)((image * RAIN_SPEED + (unsigned long)i * 7)
-				% (GROUND_Y + 1)) - 1;
-		x = (i * 53 + 11) % SCENERY_WIDTH - y / 3;
-		point(t, x, y, c);
+		period = GROUND_Y / 2 + 1 + noise(i, 0) % RAIN_PAUSE;
+		time = image + noise(i, 1);
+		y = (int)(time % period) * (2 + (int)(noise(i, 2) % 2)) - 1;
+		if (y >= GROUND_Y)
+			continue ;
+		point(t, (int)(noise(i, time / period + 3) % SCENERY_WIDTH) - y / 3,
+			y, c);
 		if (y + 1 < GROUND_Y)
-			point(t, x, y + 1, c);
-		i++;
+			point(t, (int)(noise(i, time / period + 3) % SCENERY_WIDTH)
+				- y / 3, y + 1, c);
 	}
 }
 
-/* Snowflakes: falling slowly, swaying from side to side */
+/* Snowflakes: falling slowly, each at its own pace, swaying from side to
+** side, from a new random column at every fall */
 static void	draw_snow(t_canvas *t, int flakes, double light,
 				unsigned long image)
 {
 	t_color			c;
+	unsigned long	slowness;
+	unsigned long	time;
 	unsigned long	phase;
 	int				i;
-	int				x;
-	int				y;
 
 	c = mix(rgb(SNOW_NIGHT), rgb(SNOW_DAY), light);
-	i = 0;
-	while (i < flakes)
+	i = -1;
+	while (++i < flakes)
 	{
-		y = (int)((image / SNOW_SLOWNESS + (unsigned long)i * 5) % GROUND_Y);
-		phase = (image / 6 + (unsigned long)i) % 4;
-		x = (i * 37 + 5) % (SCENERY_WIDTH - 1) + (phase == 1 || phase == 2);
-		point(t, x, y, c);
-		i++;
+		slowness = SNOW_SLOWNESS + noise(i, 0) % 3;
+		time = image + noise(i, 1);
+		phase = (time / 6) % 4;
+		point(t, (int)(noise(i, time / (slowness * GROUND_Y) + 3)
+				% (SCENERY_WIDTH - 1)) + (phase == 1 || phase == 2),
+			(int)(time / slowness % GROUND_Y), c);
 	}
 }
 
@@ -1042,27 +1069,53 @@ static t_color	level_color(double value)
 	return (rgb(GAUGE_HIGH));
 }
 
-/*
-** A gauge: a 3-row bar starting at row y, small icon on the left, centered
-** on the bar. The heart (4 rows) thus sits one row lower than the apple
-** and the bolt (5 rows): 4 gauges fit in the 20 rows without their icons
-** sticking together.
-*/
-static void	draw_gauge(t_canvas *t, int y, const char *const *icon,
-				double value)
+/* World column or row → fine layer (3 fine pixels for 2 world pixels) */
+static int	fine(int world)
 {
-	int	filled;
-
-	filled = (int)(value * GAUGE_LENGTH / STAT_MAX + 0.5);
-	canvas_sprite(t, icon, GAUGES_START + 1,
-		y + 1 - (sprite_height(icon) - 1) / 2, 0);
-	rectangle(t, GAUGE_X, y, GAUGE_LENGTH, 3, rgb(GAUGE_BACKGROUND));
-	rectangle(t, GAUGE_X, y, filled, 3, level_color(value));
+	return (world * 3 / 2);
 }
 
-/* The level number, in place of an icon (right against the bar); it
-** blinks when Bip has just leveled up */
-static void	draw_level_number(t_canvas *t, const t_scene *s,
+/* Top row, in the fine layer, of a 5-row text centered on the 3-row bar
+** that starts at world row y. The 4 lines of text keep 2 or 3 empty rows
+** between them. */
+static int	text_top(int y)
+{
+	return (3 * (2 * y + 3) / 4 - 2);
+}
+
+/* "58%" right of the bar that starts at world row y, in the fine layer */
+static void	draw_percent(t_canvas *fine_layer, const char *text, int y,
+				t_color c)
+{
+	draw_text(fine_layer, text, fine(GAUGE_X + BAR_LENGTH) + 2,
+		text_top(y), c);
+}
+
+/*
+** A gauge: a 3-row bar starting at row y, small icon on the left, centered
+** on the bar, and the value in % on the right, in the bar's color. The
+** heart (4 rows) thus sits one row lower than the apple and the bolt (5
+** rows): 4 gauges fit in the 20 rows.
+*/
+static void	draw_gauge(t_canvas *t, t_canvas *fine_layer, int y,
+				const char *const *icon, double value)
+{
+	char	text[8];
+	int		filled;
+
+	filled = (int)(value * BAR_LENGTH / STAT_MAX + 0.5);
+	canvas_sprite(t, icon, GAUGES_START + 1,
+		y + 1 - (sprite_height(icon) - 1) / 2, 0);
+	rectangle(t, GAUGE_X, y, BAR_LENGTH, 3, rgb(GAUGE_BACKGROUND));
+	rectangle(t, GAUGE_X, y, filled, 3, level_color(value));
+	snprintf(text, sizeof(text), "%d%%",
+		(int)(value * 100.0 / STAT_MAX + 0.5));
+	draw_percent(fine_layer, text, y, level_color(value));
+}
+
+/* The level number, in place of an icon (right against the bar), in the
+** fine layer; it blinks when Bip has just leveled up */
+static void	draw_level_number(t_canvas *fine_layer, const t_scene *s,
 				const t_bip *b, int y)
 {
 	char	text[4];
@@ -1077,23 +1130,35 @@ static void	draw_level_number(t_canvas *t, const t_scene *s,
 	c = rgb(XP_TEXT);
 	if (leveling_up(s) && (s->image / 2) % 2 == 0)
 		c = rgb(XP_BAR_FLASH);
-	x = GAUGE_X - 1 - text_width(text);
-	if (x < GAUGES_START)
-		x = GAUGES_START;
-	draw_text(t, text, x, y - 1, c);
+	x = fine(GAUGE_X) - 2 - text_width(text);
+	if (x < fine(GAUGES_START))
+		x = fine(GAUGES_START);
+	draw_text(fine_layer, text, x, text_top(y), c);
+}
+
+void	xp_label(const t_bip *b, char *text, size_t size)
+{
+	if (size == 0)
+		return ;
+	text[0] = '\0';
+	if (b->stage != STAGE_EGG)
+		snprintf(text, size, "%d%%", bip_progress(b) * 100 / XP_PER_LEVEL);
 }
 
 /*
 ** 4th gauge, XP: the level on the left, the progress toward the next step
-** on the right (baby: adulthood; adult: the next level). It lights up on
-** every gain, even one too small to move a pixel.
+** (baby: adulthood; adult: the next level) as a bar, then as "58%" on the
+** right. It lights up on every gain, even one too small to move a pixel.
 */
-static void	draw_xp_gauge(t_canvas *t, const t_scene *s, const t_bip *b,
-				int y)
+static void	draw_xp_gauge(t_canvas *t, t_canvas *fine_layer,
+				const t_scene *s, const t_bip *b)
 {
+	char		text[8];
 	uint32_t	color;
 	uint32_t	background;
+	int			y;
 
+	y = 1 + 3 * GAUGE_SPACING;
 	color = XP_BAR;
 	background = GAUGE_BACKGROUND;
 	if (s->xp_shown > 0 && s->image - s->xp_frame < XP_FLASH_FRAMES)
@@ -1101,20 +1166,24 @@ static void	draw_xp_gauge(t_canvas *t, const t_scene *s, const t_bip *b,
 		color = XP_BAR_FLASH;
 		background = XP_FLASH_BACKGROUND;
 	}
-	draw_level_number(t, s, b, y);
-	rectangle(t, GAUGE_X, y, GAUGE_LENGTH, 3, rgb(background));
+	draw_level_number(fine_layer, s, b, y);
+	rectangle(t, GAUGE_X, y, BAR_LENGTH, 3, rgb(background));
 	rectangle(t, GAUGE_X, y,
-		bip_progress(b) * GAUGE_LENGTH / XP_PER_LEVEL, 3, rgb(color));
+		bip_progress(b) * BAR_LENGTH / XP_PER_LEVEL, 3, rgb(color));
+	xp_label(b, text, sizeof(text));
+	draw_percent(fine_layer, text, y,
+		rgb(color == XP_BAR ? XP_TEXT : XP_BAR_FLASH));
 }
 
-static void	draw_gauges(t_canvas *t, const t_scene *s, const t_bip *b)
+static void	draw_gauges(t_canvas *t, t_canvas *fine_layer, const t_scene *s,
+				const t_bip *b)
 {
 	rectangle(t, GAUGES_START, 0, GAUGES_WIDTH, FB_HEIGHT,
 		rgb(PANEL_BACKGROUND));
-	draw_gauge(t, 1, SMALL_APPLE, b->food);
-	draw_gauge(t, 1 + GAUGE_SPACING, HEART, b->happiness);
-	draw_gauge(t, 1 + 2 * GAUGE_SPACING, BOLT, b->energy);
-	draw_xp_gauge(t, s, b, 1 + 3 * GAUGE_SPACING);
+	draw_gauge(t, fine_layer, 1, SMALL_APPLE, b->food);
+	draw_gauge(t, fine_layer, 1 + GAUGE_SPACING, HEART, b->happiness);
+	draw_gauge(t, fine_layer, 1 + 2 * GAUGE_SPACING, BOLT, b->energy);
+	draw_xp_gauge(t, fine_layer, s, b);
 }
 
 /* A rounded button with its icon in the middle */
@@ -1317,10 +1386,15 @@ void	scene_animate(t_scene *s, const t_bip *b, time_t now)
 void	scene_draw(t_scene *s, const t_bip *b, const t_sky *sky)
 {
 	t_canvas	t;
+	t_canvas	fine_layer;
 
 	t.pixels = s->pixels;
 	t.width = FB_WIDTH;
 	t.height = FB_HEIGHT;
+	fine_layer.pixels = s->text;
+	fine_layer.width = FINE_WIDTH;
+	fine_layer.height = FINE_HEIGHT;
+	memset(s->text, 0, sizeof(s->text));
 	draw_sky(&t, sky, s->image);
 	draw_fireworks(&t, s);
 	draw_ground(&t, sky);
@@ -1333,7 +1407,7 @@ void	scene_draw(t_scene *s, const t_bip *b, const t_sky *sky)
 		draw_zzz(&t, s, b);
 	}
 	draw_xp_text(&t, s, b);
-	draw_gauges(&t, s, b);
+	draw_gauges(&t, &fine_layer, s, b);
 	draw_buttons(&t, s, b);
 }
 

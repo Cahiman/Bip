@@ -38,12 +38,13 @@ Login Items (System Settings → General).
 - **Egg**: tap it 5 times to hatch it.
 - **Apple**: feeds. **Ball**: plays (a bit tiring). **Lamp**: puts Bip to
   sleep or wakes it up. **Tap Bip**: a pat. **Tap the poop**: cleans it.
-- **Gauges**: hunger, happiness, energy. Bip only gets energy back by
-  sleeping, and falls asleep on its own when exhausted.
+- **Gauges**: hunger, happiness, energy, each as a bar and a percentage.
+  Bip only gets energy back by sleeping, and falls asleep on its own when
+  exhausted.
 - **Growing up**: baby, then adult after 3 days and 100 XP. Apple, ball and
   pats give 1 XP, a commit 10; each gain pops up ("+1xp") and lights up
-  the 4th, purple gauge: level on the left, XP toward the next step on the
-  right.
+  the 4th, purple gauge: level on the left, then the XP toward the next
+  step, as a bar and as a percentage ("58%").
 - **Levels**: 0 before adulthood (the bar leads to adulthood), then one
   level every 100 XP (10 commits): the bar starts over, the number blinks
   and Bip sparkles.
@@ -64,20 +65,26 @@ The weather is the real one too. Every 30 minutes Bip asks
 [Open-Meteo](https://open-meteo.com) (free, no account, no key) for the
 current weather: a sunny sky is a deeper blue; clouds, fog, drizzle, rain,
 snow (the ground turns white) and thunderstorms show up as they happen.
-Bip's menu in the menu bar shows the last forecast. Offline, the sky keeps
-a couple of clouds.
+Bip's menu in the menu bar shows the last forecast on a greyed-out line
+(it is only there to be read). Offline, the sky keeps a couple of clouds.
 
-**Where you are**: by default, the main city of your Mac's time zone (Paris
-for Europe/Paris, from `/usr/share/zoneinfo/zone.tab`): no Location
-Services needed. For a closer match, write your coordinates in
-`~/.bip/location`, then restart Bip:
+**Where you are**, from the most precise source at hand:
 
-```sh
-echo "45.76 4.84" > ~/.bip/location   # Lyon; "45.76, 4.84" works too
-```
+1. `~/.bip/location`, if you wrote one (then nothing else is asked):
+   ```sh
+   echo "45.76 4.84" > ~/.bip/location   # Lyon; "45.76, 4.84" works too
+   ```
+2. Location Services, as in Maps: at first launch macOS asks whether Bip
+   may use your location. Bip then checks every 30 minutes and after each
+   wake, so the sky follows the Mac when you travel. Change your mind in
+   System Settings → Privacy & Security → Location Services. As Bip is
+   signed locally, macOS may ask again after a `make`.
+3. Otherwise, the main city of your Mac's time zone (Paris for
+   Europe/Paris, from `/usr/share/zoneinfo/zone.tab`).
 
-Only these coordinates, rounded to two decimals (about a kilometer), are
-sent to Open-Meteo.
+The sun is computed on the Mac with the exact position. Open-Meteo only
+gets it rounded to a tenth of a degree (about 10 km), and Apple Maps,
+which gives the city's name shown in the menu, to about a kilometer.
 
 ## Hook up git
 
