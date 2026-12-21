@@ -20,7 +20,7 @@ OBJCFLAGS	= $(CFLAGS) -fobjc-arc
 LDFLAGS		= -framework Cocoa
 
 # Pure C engine (testable on its own) + Objective-C layer
-SRCS_C		= src/bip.c src/save.c src/render.c
+SRCS_C		= src/bip.c src/save.c src/render.c src/sky.c
 HEADERS		= src/bip.h src/sprites.h
 SRCS_M		= src/main.m
 OBJS		= $(SRCS_C:src/%.c=obj/%.o) $(SRCS_M:src/%.m=obj/%.o)

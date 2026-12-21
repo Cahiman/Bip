@@ -49,8 +49,35 @@ Login Items (System Settings → General).
   and Bip sparkles.
 - Time keeps passing while Bip is closed or the Mac sleeps; while you are
   away, no gauge drops below 10.
+- **Sky**: the real sun and the real weather (see below).
 
 Its save file is `~/.bip/save` (plain text).
+
+## Sky and weather
+
+The sun rises and sets at the real times for where you are: Bip computes
+its position from the date, so it comes up from the ground on the left and
+sets on the right, and the sky goes through indigo, pink, orange and golden
+light on the way. The moon and the stars take over at night.
+
+The weather is the real one too. Every 30 minutes Bip asks
+[Open-Meteo](https://open-meteo.com) (free, no account, no key) for the
+current weather: a sunny sky is a deeper blue; clouds, fog, drizzle, rain,
+snow (the ground turns white) and thunderstorms show up as they happen.
+Bip's menu in the menu bar shows the last forecast. Offline, the sky keeps
+a couple of clouds.
+
+**Where you are**: by default, the main city of your Mac's time zone (Paris
+for Europe/Paris, from `/usr/share/zoneinfo/zone.tab`): no Location
+Services needed. For a closer match, write your coordinates in
+`~/.bip/location`, then restart Bip:
+
+```sh
+echo "45.76 4.84" > ~/.bip/location   # Lyon; "45.76, 4.84" works too
+```
+
+Only these coordinates, rounded to two decimals (about a kilometer), are
+sent to Open-Meteo.
 
 ## Hook up git
 
@@ -79,8 +106,9 @@ static const char *const	ADULT_IDLE[] = {
 
 1. Edit the letters (all rows of a sprite keep the same length; keep the
    same size as the other poses too).
-2. `make preview`, then `open preview`: enlarged images of every situation,
-   the icon, the fireworks frame by frame and every sprite.
+2. `make preview`, then `open preview`: enlarged images of every situation
+   and weather, a whole day of sky, the icon, the fireworks frame by frame
+   and every sprite.
 3. `make test` checks that sprites are rectangular and only use letters
    from the palette.
 4. `make`, then quit and restart Bip.
@@ -102,6 +130,9 @@ static const char *const	ADULT_IDLE[] = {
 - **Icon gone** from the Control Strip: menu bar → "Show Bip" brings
   it back. The Control Strip only has one slot for this kind of icon: Now
   Playing or FaceTime can take it.
+- **"Weather: unavailable"** in the menu: no network, or Open-Meteo did
+  not answer. Bip tries again every 5 minutes and meanwhile shows a sky
+  with a couple of clouds.
 - **Corrupted save file**: Bip moves it aside to `~/.bip/save.old` and
   starts again from an egg.
 - **Private APIs**: staying on screen requires Apple's private APIs (the

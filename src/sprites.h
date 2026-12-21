@@ -34,7 +34,7 @@ static const t_tint	g_palette[] = {
 	{'D', 0x2b9f8d},	/* body shadow */
 	{'H', 0xb4f8eb},	/* highlight */
 	{'F', 0x1f8173},	/* feet */
-	{'W', 0xffffff},	/* white of the eyes */
+	{'W', 0xffffff},	/* white: eyes, lightning */
 	{'N', 0x111318},	/* pupils */
 	{'P', 0xff8fab},	/* cheeks */
 	{'M', 0x7a2338},	/* mouth */
@@ -56,15 +56,46 @@ static const t_tint	g_palette[] = {
 	{'Z', 0xcfe2ff},	/* Zzz */
 };
 
-/* Colors of the scenery, the gauges and the buttons */
-# define SKY_DAY_TOP			0x081830
-# define SKY_DAY_BOTTOM			0x123056
-# define SKY_NIGHT_TOP			0x000000
-# define SKY_NIGHT_BOTTOM		0x070d1f
-# define GROUND_COLOR			0x1b4022
-# define GRASS_COLOR			0x2f7a3a
+/*
+** Sky gradient, by sun elevation (in degrees): color at the top and near
+** the ground. Between two rows the colors blend, so night turns into day
+** little by little. The weather then makes them more vivid (sunny) or
+** greyer (clouds, rain…): see g_looks in render.c.
+*/
+typedef struct s_sky_tint
+{
+	double		sun;
+	uint32_t	top;
+	uint32_t	bottom;
+}	t_sky_tint;
+
+static const t_sky_tint	g_sky_tints[] = {
+	{-18.0, 0x000000, 0x060b1c},	/* night */
+	{-12.0, 0x02061a, 0x0e1840},	/* first light */
+	{-6.0, 0x0a1747, 0x3a3274},		/* indigo */
+	{-2.0, 0x1b3580, 0xb05a78},		/* pink horizon */
+	{1.0, 0x2a58b0, 0xf28c4c},		/* sunrise, sunset: orange */
+	{4.0, 0x2c70d0, 0xf5c27e},		/* golden hour */
+	{7.0, 0x2a76d8, 0xc8dcea},
+	{11.0, 0x2477e0, 0x86c4ff},		/* day (in winter too: noon in Paris
+									** is only 18° high) */
+	{90.0, 0x1a6ee0, 0x7cc0ff},
+};
+
+/* Colors of the scenery (by night and by day), the gauges and the buttons */
+# define GROUND_NIGHT			0x1b4022
+# define GROUND_DAY				0x2d6a2f
+# define GRASS_NIGHT			0x2f7a3a
+# define GRASS_DAY				0x58b347
 # define STAR_BRIGHT			0xffffff
 # define STAR_DIM				0x5d6a80
+# define RAIN_NIGHT				0x3f5878
+# define RAIN_DAY				0xa9cdf5
+# define SNOW_NIGHT				0x7f8896	/* flakes, snowy ground */
+# define SNOW_DAY				0xf2f6fb
+# define FOG_NIGHT				0x2a2e35
+# define FOG_DAY				0xb9c0c8
+# define LIGHTNING_FLASH		0xfff7d0
 # define PANEL_BACKGROUND		0x000000
 # define GAUGE_BACKGROUND		0x2a2a2e
 # define GAUGE_HIGH				0x4cd964
@@ -561,6 +592,18 @@ static const char *const	SMALL_CLOUD[] = {
 	NULL
 };
 
+static const char *const	LIGHTNING[] = {
+	"..W",
+	".W.",
+	"WW.",
+	".W.",
+	"..W",
+	".W.",
+	"W..",
+	"W..",
+	NULL
+};
+
 /* ========================================================================== */
 /*  Button icons (12 × 12)                                                    */
 /* ========================================================================== */
@@ -714,7 +757,7 @@ static const t_named_sprite	g_sprites[] = {
 	{"heart", HEART}, {"bolt", BOLT}, {"small_ball", SMALL_BALL},
 	{"poop", POOP}, {"small_z", SMALL_Z}, {"sparkle", SPARKLE},
 	{"exclamation", EXCLAMATION}, {"sun", SUN}, {"moon", MOON},
-	{"cloud", CLOUD}, {"small_cloud", SMALL_CLOUD},
+	{"cloud", CLOUD}, {"small_cloud", SMALL_CLOUD}, {"lightning", LIGHTNING},
 	{"button_apple", BUTTON_APPLE}, {"button_ball", BUTTON_BALL},
 	{"button_lamp_on", BUTTON_LAMP_ON},
 	{"button_lamp_off", BUTTON_LAMP_OFF},

@@ -18,6 +18,13 @@
 /* Any starting time (December 2025) */
 #define T0			((time_t)1766000000)
 #define TOLERANCE	0.05
+#define DEC_21		((time_t)1797811200)	/* 2026-12-21 at 0:00 UTC */
+#define JUNE_21		((time_t)1782000000)	/* 2026-06-21 at 0:00 UTC */
+#define SUN_YELLOW	0xffd54a				/* 'Y' in the palette */
+#define MOON_GREY	0xd3dae4				/* 'S' */
+#define WHITE		0xffffff				/* 'W': lightning */
+#define LIGHTNING_TEST_FRAME	42			/* a frame with a flash */
+#define GROUND_ROW	(FB_HEIGHT - 1)
 
 /* ========================================================================== */
 /*  Tiny test framework                                                       */
@@ -26,6 +33,10 @@
 static int	g_tests;
 static int	g_failures;
 static char	g_dir[] = "tests/tmp_XXXXXX";
+
+/* Noon, sun high, weather unknown: the sky of most rendering tests */
+static const t_sky	g_noon = {.sun = 40.0, .highest = 40.0, .lowest = -40.0,
+	.day = 0.5, .night = 1.5, .weather = WEATHER_UNKNOWN};
 
 static void	check(int ok, const char *text, int line)
 {
@@ -771,14 +782,14 @@ static int	count_pixels(const t_scene *s, uint32_t rgb, int x, int y,
 /* Purple pixels of the XP bar */
 static int	xp_bar_pixels(t_scene *s, const t_bip *b)
 {
-	scene_draw(s, b, 12 * 60);
+	scene_draw(s, b, &g_noon);
 	return (count_pixels(s, XP_BAR, GAUGES_START, XP_ROW, GAUGES_WIDTH, 1));
 }
 
 /* Pixels of the level number (below the gauge icons) */
 static int	level_number_pixels(t_scene *s, const t_bip *b)
 {
-	scene_draw(s, b, 12 * 60);
+	scene_draw(s, b, &g_noon);
 	return (count_pixels(s, XP_TEXT, GAUGES_START, FB_HEIGHT - 5, 7, 5));
 }
 
@@ -822,7 +833,7 @@ static void	animate(t_scene *s, const t_bip *b, int images, time_t now)
 {
 	while (images-- > 0)
 		scene_animate(s, b, now);
-	scene_draw(s, b, 12 * 60);
+	scene_draw(s, b, &g_noon);
 }
 
 /* "+1xp" after an apple, "+20xp" after two commits, then nothing */
@@ -1002,11 +1013,29 @@ static t_bip	situation(int number)
 	return (b);
 }
 
+/* A different sky at every frame: sun from -40° to 60°, every weather
+** and one that does not exist, polar night, sometimes not even a number */
+static t_sky	any_sky(int image)
+{
+	t_sky	sky;
+
+	sky.sun = image % 101 - 40.0;
+	sky.highest = (image % 3 == 0) ? -5.0 : 60.0;
+	sky.lowest = -60.0;
+	sky.day = (image % 130) / 100.0 - 0.15;
+	sky.night = 1.0 - sky.day;
+	sky.weather = (t_weather)(image % 10);
+	if (image % 97 == 0)
+		sky.sun = NAN;
+	return (sky);
+}
+
 /* Thousands of frames with random taps: nothing may overflow */
 static void	test_render(void)
 {
 	static t_scene	s;
 	t_bip			b;
+	t_sky			sky;
 	int				number;
 	int				image;
 	int				tidy;
@@ -1027,7 +1056,8 @@ static void	test_render(void)
 			if (image % 150 == 0)
 				bip_commits(&b, 1 + image % 4, T0 + image / 10);
 			scene_animate(&s, &b, T0 + image / 10);
-			scene_draw(&s, &b, (image * 7) % (24 * 60));
+			sky = any_sky(image);
+			scene_draw(&s, &b, &sky);
 			scene_icon(&s, &b, (unsigned long)image, T0 + image / 10);
 			tidy = tidy && s.x >= 0 && s.x <= SCENERY_WIDTH - 10
 				&& clean_image(s.pixels, FB_WIDTH * FB_HEIGHT, 1)
@@ -1035,6 +1065,339 @@ static void	test_render(void)
 		}
 	}
 	CHECK(tidy);
+}
+
+/* ========================================================================== */
+/*  Real sky                                                                  */
+/* ========================================================================== */
+
+/* First sunrise and sunset of a day, in minutes after 0:00 UTC (-1: none) */
+static void	sun_times(t_place place, time_t day, int *rise, int *set)
+{
+	t_sky	sky;
+	int		minute;
+	int		up;
+	int		now_up;
+
+	*rise = -1;
+	*set = -1;
+	sky_sun(&sky, place, day);
+	up = (sky.sun > -0.833);
+	minute = 0;
+	while (++minute < 24 * 60)
+	{
+		sky_sun(&sky, place, day + minute * 60);
+		now_up = (sky.sun > -0.833);
+		if (now_up && !up && *rise < 0)
+			*rise = minute;
+		if (!now_up && up && *set < 0)
+			*set = minute;
+		up = now_up;
+	}
+}
+
+/* Sunrise and sunset as Open-Meteo gives them, to the minute. The sun is
+** highest at solar noon, high in summer, never up in a polar night. */
+static void	test_sun(void)
+{
+	t_sky	sky;
+	int		rise;
+	int		set;
+
+	printf("  real sun\n");
+	sun_times((t_place){51.4724, 0.0116}, DEC_21, &rise, &set);
+	CHECK(abs(rise - (8 * 60 + 2)) <= 1);
+	CHECK(abs(set - (15 * 60 + 53)) <= 1);
+	sun_times((t_place){48.8667, 2.3333}, DEC_21, &rise, &set);
+	CHECK(abs(rise - (7 * 60 + 42)) <= 2);
+	CHECK(abs(set - (15 * 60 + 57)) <= 2);
+	sky_sun(&sky, (t_place){51.4724, 0.0116}, DEC_21 + 8 * 3600 + 2 * 60);
+	CHECK(fabs(sky.day) < 0.01);
+	sky_sun(&sky, (t_place){51.4724, 0.0116}, DEC_21 + 15 * 3600 + 54 * 60);
+	CHECK(fabs(sky.day - 1.0) < 0.01 && fabs(sky.night) < 0.01);
+	sky_sun(&sky, (t_place){51.4724, 0.0116}, DEC_21);
+	CHECK(sky.sun < -50.0 && sky.night > 0.4 && sky.night < 0.6);
+	sky_sun(&sky, (t_place){48.8667, 2.3333}, JUNE_21 + 11 * 3600 + 51 * 60);
+	CHECK(fabs(sky.sun - 64.6) < 0.3 && fabs(sky.highest - 64.6) < 0.3);
+	CHECK_NEAR(sky.day, 0.5);
+	sky_sun(&sky, (t_place){-33.8667, 151.2167}, DEC_21);
+	CHECK(fabs(sky.highest - 79.6) < 0.3);
+	sky_sun(&sky, (t_place){69.65, 18.96}, DEC_21 + 11 * 3600);
+	CHECK(sky.highest < 0.0 && sky.sun < 0.0);
+	CHECK(isfinite(sky.day) && isfinite(sky.night));
+	sky_sun(&sky, (t_place){90.0, 0.0}, JUNE_21);
+	CHECK(sky.lowest > 0.0 && isfinite(sky.day) && isfinite(sky.night));
+}
+
+/* Open-Meteo's WMO codes */
+static void	test_weather_codes(void)
+{
+	static const int	codes[][2] = {
+		{0, WEATHER_CLEAR}, {1, WEATHER_CLEAR}, {2, WEATHER_PARTLY_CLOUDY},
+		{3, WEATHER_OVERCAST}, {45, WEATHER_FOG}, {48, WEATHER_FOG},
+		{51, WEATHER_DRIZZLE}, {57, WEATHER_DRIZZLE}, {61, WEATHER_RAIN},
+		{67, WEATHER_RAIN}, {80, WEATHER_RAIN}, {82, WEATHER_RAIN},
+		{71, WEATHER_SNOW}, {77, WEATHER_SNOW}, {85, WEATHER_SNOW},
+		{86, WEATHER_SNOW}, {95, WEATHER_STORM}, {99, WEATHER_STORM},
+		{-1, WEATHER_UNKNOWN}, {4, WEATHER_UNKNOWN}, {60, WEATHER_UNKNOWN},
+		{100, WEATHER_UNKNOWN}
+	};
+	size_t				i;
+	int					ok;
+
+	printf("  weather codes\n");
+	ok = 1;
+	i = 0;
+	while (i < sizeof(codes) / sizeof(codes[0]))
+	{
+		ok = ok && weather_from_code(codes[i][0]) == (t_weather)codes[i][1];
+		i++;
+	}
+	CHECK(ok);
+	CHECK(strcmp(weather_name(WEATHER_STORM), "thunderstorm") == 0);
+	CHECK(strcmp(weather_name((t_weather)42), "unknown") == 0);
+}
+
+/* Reads ~/.bip/location (here, the test folder): the place is only
+** changed by a valid file */
+static int	read_place(t_place *p, const char *text)
+{
+	write_text(path("location"), text);
+	return (place_read(p, path("location")));
+}
+
+/* ~/.bip/location: two numbers, typed or copied from a map */
+static void	test_place_file(void)
+{
+	t_place	p;
+
+	printf("  location file\n");
+	CHECK(read_place(&p, "48.85 2.35\n") == 0);
+	CHECK(fabs(p.latitude - 48.85) < 1e-9 && fabs(p.longitude - 2.35) < 1e-9);
+	CHECK(read_place(&p, "  -33.8688, 151.2093  \n") == 0);
+	CHECK(fabs(p.latitude + 33.8688) < 1e-9);
+	CHECK(fabs(p.longitude - 151.2093) < 1e-9);
+	p.latitude = 1.0;
+	CHECK(read_place(&p, "91 0\n") != 0);
+	CHECK(read_place(&p, "45 181\n") != 0);
+	CHECK(read_place(&p, "48.85\n") != 0);
+	CHECK(read_place(&p, "48.85 2.35 Paris\n") != 0);
+	CHECK(read_place(&p, "48,85 2,35\n") != 0);
+	CHECK(read_place(&p, "Paris\n") != 0);
+	CHECK(read_place(&p, "nan nan\n") != 0);
+	CHECK(read_place(&p, "") != 0);
+	CHECK(p.latitude == 1.0);
+	unlink(path("location"));
+	CHECK(place_read(&p, path("location")) != 0);
+}
+
+/* zone.tab: "+DDMM+DDDMM" or "+DDMMSS+DDDMMSS" */
+static void	test_place_zone(void)
+{
+	t_place	p;
+
+	printf("  time zone's city\n");
+	write_text(path("zone.tab"), "# country\tcoordinates\tTZ\tcomments\n"
+		"#XX\t+0101+00101\tEurope/Paris\n"
+		"FR\t+4852+00220\tEurope/Paris\n"
+		"US\t+404251-0740023\tAmerica/New_York\tEastern (most areas)\n"
+		"AU\t-3352+15113\tAustralia/Sydney\tNew South Wales\n"
+		"XX\t+48x2+00220\tBroken/Digit\n"
+		"XX\t+4852\tBroken/Half\n"
+		"XX\t+48520+00220\tBroken/Length\n"
+		"XX\t+9952+00220\tBroken/Range\n");
+	CHECK(place_from_zone(&p, "Europe/Paris", path("zone.tab")) == 0);
+	CHECK(fabs(p.latitude - (48 + 52 / 60.0)) < 1e-9);
+	CHECK(fabs(p.longitude - (2 + 20 / 60.0)) < 1e-9);
+	CHECK(place_from_zone(&p, "America/New_York", path("zone.tab")) == 0);
+	CHECK(fabs(p.latitude - (40 + 42 / 60.0 + 51 / 3600.0)) < 1e-9);
+	CHECK(fabs(p.longitude + (74 + 23 / 3600.0)) < 1e-9);
+	CHECK(place_from_zone(&p, "Australia/Sydney", path("zone.tab")) == 0);
+	CHECK(fabs(p.latitude + (33 + 52 / 60.0)) < 1e-9);
+	p.latitude = 1.0;
+	CHECK(place_from_zone(&p, "Broken/Digit", path("zone.tab")) != 0);
+	CHECK(place_from_zone(&p, "Broken/Half", path("zone.tab")) != 0);
+	CHECK(place_from_zone(&p, "Broken/Length", path("zone.tab")) != 0);
+	CHECK(place_from_zone(&p, "Broken/Range", path("zone.tab")) != 0);
+	CHECK(place_from_zone(&p, "Mars/Olympus", path("zone.tab")) != 0);
+	CHECK(place_from_zone(&p, NULL, path("zone.tab")) != 0);
+	CHECK(p.latitude == 1.0);
+	unlink(path("zone.tab"));
+	CHECK(place_from_zone(&p, "Europe/Paris", path("zone.tab")) != 0);
+}
+
+/* The noon sky with another weather and sun elevation */
+static t_sky	sky_with(t_weather weather, double sun)
+{
+	t_sky	sky;
+
+	sky = g_noon;
+	sky.weather = weather;
+	sky.sun = sun;
+	return (sky);
+}
+
+/* Draws an egg on the right (nothing yellow, out of the way) under a sky */
+static void	draw_under(t_scene *s, t_sky sky, int asleep)
+{
+	t_bip	b;
+
+	bip_new(&b, T0, 3);
+	b.asleep = asleep;
+	scene_init(s, 3);
+	s->x = 150;
+	scene_draw(s, &b, &sky);
+}
+
+static t_color	pixel(const t_scene *s, int x, int y)
+{
+	return (s->pixels[y * FB_WIDTH + x]);
+}
+
+static int	luma(t_color c)
+{
+	return (c.r + c.g + c.b);
+}
+
+/* By day the sky is clearly blue, even more when it is sunny; clouds and
+** rain make it greyer and darker; orange at sunrise, black at night */
+static void	test_sky_colors(void)
+{
+	static t_scene	s;
+	t_color			c;
+	t_color			sunny;
+	t_color			cloudy;
+
+	printf("  sky colors\n");
+	draw_under(&s, g_noon, 0);
+	c = pixel(&s, 1, 0);
+	CHECK(c.b >= 200 && c.b >= c.r + 120);
+	draw_under(&s, sky_with(WEATHER_CLEAR, 40.0), 0);
+	sunny = pixel(&s, 1, 0);
+	CHECK(sunny.b - sunny.r > c.b - c.r);
+	draw_under(&s, sky_with(WEATHER_OVERCAST, 40.0), 0);
+	cloudy = pixel(&s, 1, 0);
+	CHECK(cloudy.b - cloudy.r < 60);
+	draw_under(&s, sky_with(WEATHER_STORM, 40.0), 0);
+	CHECK(luma(pixel(&s, 1, 0)) < luma(cloudy));
+	draw_under(&s, sky_with(WEATHER_FOG, 40.0), 0);
+	c = pixel(&s, 1, 0);
+	CHECK(abs(c.r - c.b) < 25 && luma(c) > 300);
+	draw_under(&s, sky_with(WEATHER_CLEAR, 0.5), 0);
+	c = pixel(&s, 1, GROUND_ROW - 1);
+	CHECK(c.r > c.b + 80);
+	draw_under(&s, sky_with(WEATHER_UNKNOWN, -30.0), 0);
+	CHECK(luma(pixel(&s, 1, 0)) < 30);
+	draw_under(&s, sky_with(WEATHER_CLEAR, 40.0), 1);
+	CHECK(pixel(&s, 1, 0).b >= 150);
+}
+
+/* From night to day, a quarter of a degree of sun never changes the sky
+** by more than a few shades: no sudden switch */
+static void	test_sky_gradient(void)
+{
+	static t_scene	s;
+	t_color			before[2];
+	t_color			c;
+	double			sun;
+	int				smooth;
+	int				row;
+
+	printf("  sky gradient\n");
+	smooth = 1;
+	sun = -25.0;
+	while (sun <= 40.0)
+	{
+		draw_under(&s, sky_with(WEATHER_UNKNOWN, sun), 0);
+		row = -1;
+		while (++row < 2)
+		{
+			c = pixel(&s, 1, row * (GROUND_ROW - 1));
+			if (sun > -25.0)
+				smooth = smooth && abs(c.r - before[row].r) <= 12
+					&& abs(c.g - before[row].g) <= 12
+					&& abs(c.b - before[row].b) <= 12;
+			before[row] = c;
+		}
+		sun += 0.25;
+	}
+	CHECK(smooth);
+}
+
+/* Pixels of a color in the scenery, left of the egg (it has white) */
+static int	scenery_pixels(const t_scene *s, uint32_t rgb)
+{
+	return (count_pixels(s, rgb, 0, 0, 150, FB_HEIGHT));
+}
+
+/* The sun rises from the ground on the left, is highest at noon, sets on
+** the right; clouds hide it. The moon and the stars come out at night. */
+static void	test_sun_and_moon(void)
+{
+	static t_scene	s;
+	t_sky			sky;
+
+	printf("  sun and moon\n");
+	draw_under(&s, g_noon, 0);
+	CHECK(count_pixels(&s, SUN_YELLOW, 90, 0, 24, 7) > 20);
+	sky = sky_with(WEATHER_UNKNOWN, 0.0);
+	sky.day = 0.0;
+	draw_under(&s, sky, 0);
+	CHECK(count_pixels(&s, SUN_YELLOW, 0, GROUND_ROW - 3, 8, 3) > 5);
+	CHECK(count_pixels(&s, SUN_YELLOW, 0, 0, SCENERY_WIDTH, GROUND_ROW - 3)
+		== 0);
+	sky.day = 1.0;
+	draw_under(&s, sky, 0);
+	CHECK(count_pixels(&s, SUN_YELLOW, SCENERY_WIDTH - 8, GROUND_ROW - 3, 8, 3)
+		> 5);
+	sky.sun = -1.0;
+	sky.day = 0.5;
+	draw_under(&s, sky, 0);
+	CHECK(scenery_pixels(&s, SUN_YELLOW) == 0);
+	draw_under(&s, sky_with(WEATHER_OVERCAST, 40.0), 0);
+	CHECK(scenery_pixels(&s, SUN_YELLOW) == 0);
+	sky = sky_with(WEATHER_CLEAR, -30.0);
+	sky.night = 0.5;
+	draw_under(&s, sky, 0);
+	CHECK(count_pixels(&s, MOON_GREY, 90, 0, 24, 12) > 10);
+	CHECK(scenery_pixels(&s, STAR_DIM) + scenery_pixels(&s, STAR_BRIGHT)
+		>= 10);
+	sky.weather = WEATHER_OVERCAST;
+	draw_under(&s, sky, 0);
+	CHECK(scenery_pixels(&s, MOON_GREY) == 0);
+	CHECK(scenery_pixels(&s, STAR_DIM) + scenery_pixels(&s, STAR_BRIGHT) == 0);
+	sky = sky_with(WEATHER_CLEAR, -5.0);
+	draw_under(&s, sky, 0);
+	CHECK(scenery_pixels(&s, STAR_DIM) + scenery_pixels(&s, STAR_BRIGHT) <= 3);
+}
+
+/* Rain, snow (white ground too) and lightning, only with their weather */
+static void	test_weather_drawing(void)
+{
+	static t_scene	s;
+	t_bip			b;
+	t_sky			sky;
+
+	printf("  rain, snow, lightning\n");
+	draw_under(&s, sky_with(WEATHER_RAIN, 40.0), 0);
+	CHECK(scenery_pixels(&s, RAIN_DAY) > 20);
+	draw_under(&s, sky_with(WEATHER_CLEAR, 40.0), 0);
+	CHECK(scenery_pixels(&s, RAIN_DAY) == 0);
+	CHECK(scenery_pixels(&s, SNOW_DAY) == 0);
+	CHECK(scenery_pixels(&s, WHITE) == 0);
+	draw_under(&s, sky_with(WEATHER_SNOW, 40.0), 0);
+	CHECK(count_pixels(&s, SNOW_DAY, 0, 0, SCENERY_WIDTH, GROUND_ROW) > 20);
+	CHECK(count_pixels(&s, SNOW_DAY, 0, GROUND_ROW, 100, 1) == 100);
+	bip_new(&b, T0, 3);
+	sky = sky_with(WEATHER_STORM, 40.0);
+	scene_init(&s, 3);
+	s.x = 150;
+	s.image = LIGHTNING_TEST_FRAME;
+	scene_draw(&s, &b, &sky);
+	CHECK(scenery_pixels(&s, WHITE) > 5);
+	s.image += 10;
+	scene_draw(&s, &b, &sky);
+	CHECK(scenery_pixels(&s, WHITE) == 0);
 }
 
 /* ========================================================================== */
@@ -1075,6 +1438,14 @@ int	main(void)
 	test_fireworks();
 	test_level_up();
 	test_render();
+	test_sun();
+	test_weather_codes();
+	test_place_file();
+	test_place_zone();
+	test_sky_colors();
+	test_sky_gradient();
+	test_sun_and_moon();
+	test_weather_drawing();
 	if (rmdir(g_dir) != 0)
 		perror("rmdir (test files left over)");
 	printf("%d checks, %d failure(s)\n", g_tests, g_failures);

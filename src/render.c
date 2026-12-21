@@ -2,14 +2,18 @@
 ** render.c — Draws the world and the icon into pixel arrays.
 **
 ** Drawing order of the world, from back to front:
-**   sky (background, sun or moon, clouds or stars), fireworks, ground,
-**   poop, Bip, effects (apple, ball, hearts…), "+10xp" text, then the
-**   gauges, the XP gauge and the buttons on the right.
+**   sky (gradient, stars, sun or moon, clouds, rain, snow or fog),
+**   fireworks, ground, poop, Bip, effects (apple, ball, hearts…), "+10xp"
+**   text, then the gauges, the XP gauge and the buttons on the right.
+**
+** The sky follows the real sun and weather that main.m passes in (sky.c
+** computes them).
 **
 ** The drawings live in sprites.h; this file only decides what to draw and
 ** where. No dependency on Cocoa: main.m displays the resulting pixels.
 */
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "bip.h"
@@ -39,6 +43,14 @@
 #define ROCKET_INTERVAL		6		/* frames between two launches */
 #define NB_FIREWORK_SPARKS	16		/* 8 fast, 8 slow */
 #define NB_STARS			18
+#define NB_CLOUDS			8
+#define ORB_SINK			4.0		/* degrees under the horizon per height */
+#define SLEEP_LIGHT			70		/* percent of light left, lamp off */
+#define RAIN_SPEED			2		/* pixels per frame */
+#define SNOW_SLOWNESS		3		/* frames per pixel */
+#define LIGHTNING_PERIOD	83		/* frames between two flashes */
+#define LIGHTNING_FRAMES	2
+#define LIGHTNING_GLOW		0.55	/* how white the sky turns */
 
 enum e_action
 {
@@ -74,6 +86,49 @@ static t_color	blend(uint32_t a, uint32_t b, int step, int total)
 	ca.g += (cb.g - ca.g) * step / total;
 	ca.b += (cb.b - ca.b) * step / total;
 	return (ca);
+}
+
+/* Value kept between low and high (low if it is not a number) */
+static double	clamp(double value, double low, double high)
+{
+	return (fmax(low, fmin(high, value)));
+}
+
+/* Color channel kept between 0 and 255 */
+static uint8_t	channel(int value)
+{
+	if (value < 0)
+		return (0);
+	if (value > 255)
+		return (255);
+	return ((uint8_t)value);
+}
+
+/* Mixes two colors: amount = 0 gives a, 1 gives b */
+static t_color	mix(t_color a, t_color b, double amount)
+{
+	amount = clamp(amount, 0.0, 1.0);
+	a.r = (uint8_t)(a.r + (b.r - a.r) * amount + 0.5);
+	a.g = (uint8_t)(a.g + (b.g - a.g) * amount + 0.5);
+	a.b = (uint8_t)(a.b + (b.b - a.b) * amount + 0.5);
+	return (a);
+}
+
+/* A color at "percent" of its brightness */
+static t_color	shade(t_color c, int percent)
+{
+	c.r = channel(c.r * percent / 100);
+	c.g = channel(c.g * percent / 100);
+	c.b = channel(c.b * percent / 100);
+	return (c);
+}
+
+/* Rounds to the nearest integer, negative numbers included */
+static int	round_nearest(double value)
+{
+	if (value < 0)
+		return (-(int)(-value + 0.5));
+	return ((int)(value + 0.5));
 }
 
 /* Color of a sprite letter; magenta if it is not in the palette */
@@ -115,7 +170,18 @@ static void	rectangle(t_canvas *t, int x, int y, int width, int height,
 	}
 }
 
-/* Halves the brightness (night while Bip sleeps, greyed-out button) */
+/* Mixes one pixel of the canvas with a color (fog) */
+static void	veil(t_canvas *t, int x, int y, t_color c, double amount)
+{
+	t_color	*pixel;
+
+	if (x < 0 || y < 0 || x >= t->width || y >= t->height)
+		return ;
+	pixel = &t->pixels[y * t->width + x];
+	*pixel = mix(*pixel, c, amount);
+}
+
+/* Halves the brightness (greyed-out button) */
 static void	darken(t_canvas *t, int x, int y, int width, int height)
 {
 	t_color	*c;
@@ -180,83 +246,191 @@ void	canvas_sprite(t_canvas *t, const char *const *sprite, int x, int y,
 	}
 }
 
+/* Draws a sprite with its colors at "percent" of their brightness (clouds) */
+static void	lit_sprite(t_canvas *t, const char *const *sprite, int x, int y,
+				int percent)
+{
+	int	i;
+	int	j;
+
+	j = 0;
+	while (sprite[j] != NULL)
+	{
+		i = 0;
+		while (sprite[j][i] != '\0')
+		{
+			if (sprite[j][i] != '.')
+				point(t, x + i, y + j,
+					shade(letter_color(sprite[j][i]), percent));
+			i++;
+		}
+		j++;
+	}
+}
+
 /* ========================================================================== */
 /*  Sky and ground                                                            */
 /* ========================================================================== */
 
 /*
-** Returns 1 during the day. *progress goes from 0 (sunrise, or sunset for
-** the night) to 1 (sunset, or sunrise): it places the sun or the moon.
+** How each weather looks: colors more vivid or greyer, clouds, rain or
+** snow, and whether the sun, the moon and the stars show through.
 */
-static int	time_of_day(int minutes, double *progress)
+typedef struct s_look
 {
-	int	sunrise;
-	int	sunset;
-	int	night_length;
+	int		saturation;		/* percent: 100 unchanged, more is more vivid */
+	int		light;			/* brightness, percent */
+	int		clouds;			/* how many clouds (at most NB_CLOUDS) */
+	int		cloud_light;	/* brightness of the clouds by day, percent */
+	int		drops;			/* raindrops */
+	int		flakes;			/* snowflakes */
+	int		orbs;			/* 1: the sun and the moon show */
+	int		stars;			/* percent of the stars that show */
+}	t_look;
 
-	sunrise = SUNRISE_HOUR * 60;
-	sunset = SUNSET_HOUR * 60;
-	night_length = 24 * 60 - (sunset - sunrise);
-	if (minutes >= sunrise && minutes < sunset)
-	{
-		*progress = (double)(minutes - sunrise) / (sunset - sunrise);
-		return (1);
-	}
-	*progress = (double)((minutes - sunset + 24 * 60) % (24 * 60))
-		/ night_length;
-	return (0);
+static const t_look	g_looks[] = {
+	[WEATHER_UNKNOWN] = {100, 100, 2, 100, 0, 0, 1, 100},
+	[WEATHER_CLEAR] = {135, 105, 0, 100, 0, 0, 1, 100},
+	[WEATHER_PARTLY_CLOUDY] = {100, 100, 4, 100, 0, 0, 1, 50},
+	[WEATHER_OVERCAST] = {30, 85, 8, 80, 0, 0, 0, 0},
+	[WEATHER_FOG] = {15, 95, 0, 0, 0, 0, 0, 0},
+	[WEATHER_DRIZZLE] = {30, 80, 6, 70, 14, 0, 0, 0},
+	[WEATHER_RAIN] = {25, 70, 8, 60, 32, 0, 0, 0},
+	[WEATHER_SNOW] = {20, 95, 6, 90, 0, 36, 0, 0},
+	[WEATHER_STORM] = {20, 55, 8, 45, 40, 0, 0, 0},
+};
+
+/* Clouds: small (1) or big (0), starting column, frames per pixel moved,
+** row. The first two are the clouds of an unknown weather. */
+static const int	g_clouds[NB_CLOUDS][4] = {
+	{0, 40, 30, 1}, {1, 150, 45, 5}, {0, 100, 38, 0}, {1, 10, 52, 3},
+	{0, 170, 34, 4}, {1, 70, 41, 0}, {0, 130, 47, 6}, {1, 200, 36, 2},
+};
+
+static const t_look	*look_of(t_weather weather)
+{
+	if ((unsigned int)weather >= sizeof(g_looks) / sizeof(g_looks[0]))
+		weather = WEATHER_UNKNOWN;
+	return (&g_looks[weather]);
 }
 
-/* Vertical gradient, lighter near the ground */
-static void	draw_background(t_canvas *t, int daytime)
+/* Light of day: 0 once the sun is 6° below the horizon, 1 from 6° above */
+static double	day_light(const t_sky *sky)
 {
-	uint32_t	top;
-	uint32_t	bottom;
-	int			y;
+	return (clamp((sky->sun + 6.0) / 12.0, 0.0, 1.0));
+}
 
-	top = daytime ? SKY_DAY_TOP : SKY_NIGHT_TOP;
-	bottom = daytime ? SKY_DAY_BOTTOM : SKY_NIGHT_BOTTOM;
+/* Colors of the sky for this sun elevation, before the weather */
+static void	sky_tints(double sun, t_color *top, t_color *bottom)
+{
+	const t_sky_tint	*a;
+	const t_sky_tint	*b;
+	size_t				i;
+	double				amount;
+
+	i = 0;
+	while (i + 2 < sizeof(g_sky_tints) / sizeof(g_sky_tints[0])
+		&& sun > g_sky_tints[i + 1].sun)
+		i++;
+	a = &g_sky_tints[i];
+	b = &g_sky_tints[i + 1];
+	amount = (sun - a->sun) / (b->sun - a->sun);
+	*top = mix(rgb(a->top), rgb(b->top), amount);
+	*bottom = mix(rgb(a->bottom), rgb(b->bottom), amount);
+}
+
+/* The weather on a color: more vivid or greyer, brighter or darker */
+static t_color	weathered(t_color c, const t_look *look)
+{
+	int	grey;
+
+	grey = (c.r + c.g + c.b) / 3;
+	c.r = channel((grey + (c.r - grey) * look->saturation / 100)
+			* look->light / 100);
+	c.g = channel((grey + (c.g - grey) * look->saturation / 100)
+			* look->light / 100);
+	c.b = channel((grey + (c.b - grey) * look->saturation / 100)
+			* look->light / 100);
+	return (c);
+}
+
+/* Vertical gradient, lighter near the ground; whiter during lightning */
+static void	draw_background(t_canvas *t, const t_sky *sky,
+				const t_look *look, int flash)
+{
+	t_color	top;
+	t_color	bottom;
+	int		y;
+
+	sky_tints(sky->sun, &top, &bottom);
+	top = weathered(top, look);
+	bottom = weathered(bottom, look);
+	if (flash)
+	{
+		top = mix(top, rgb(LIGHTNING_FLASH), LIGHTNING_GLOW);
+		bottom = mix(bottom, rgb(LIGHTNING_FLASH), LIGHTNING_GLOW);
+	}
 	y = 0;
 	while (y < GROUND_Y)
 	{
-		rectangle(t, 0, y, SCENERY_WIDTH, 1, blend(top, bottom, y, GROUND_Y));
+		rectangle(t, 0, y, SCENERY_WIDTH, 1,
+			mix(top, bottom, (double)y / (GROUND_Y - 1)));
 		y++;
 	}
 }
 
-/* Sun or moon: crosses the scenery along an arc, highest in the middle */
-static void	draw_orb(t_canvas *t, const char *const *orb, double progress)
+/*
+** Sun or moon. course: 0 when it rises (on the left), 1 when it sets (on
+** the right); just beyond, it is out of the scenery. height: 0 on the
+** horizon (half hidden by the ground), 1 at its highest of the day; below
+** 0 it is gone.
+*/
+static void	draw_orb(t_canvas *t, const char *const *orb, double course,
+				double height)
 {
-	double	distance_to_middle;
-	int		x;
-	int		y;
+	int	horizon;
+	int	x;
+	int	y;
 
-	distance_to_middle = 2.0 * progress - 1.0;
-	x = (int)(progress * (SCENERY_WIDTH - sprite_width(orb)));
-	y = (int)(distance_to_middle * distance_to_middle * 4.0);
+	horizon = GROUND_Y - sprite_height(orb) / 2;
+	x = round_nearest(clamp(course, -0.05, 1.05)
+			* (SCENERY_WIDTH - sprite_width(orb)));
+	y = round_nearest(horizon * (1.0 - clamp(height, -1.0, 1.0)));
 	canvas_sprite(t, orb, x, y, 0);
 }
 
-/* Two clouds slowly drifting to the right */
-static void	draw_clouds(t_canvas *t, unsigned long image)
+/* Height of an orb for draw_orb. Below the horizon it sinks fast: gone
+** 1° below, like the real sun (the sprite is much bigger than it). */
+static double	orb_height(double elevation, double highest)
 {
-	int	cycle;
-
-	cycle = SCENERY_WIDTH + 12;
-	canvas_sprite(t, CLOUD, (int)((image / 30 + 40) % cycle) - 10, 1, 0);
-	canvas_sprite(t, SMALL_CLOUD, (int)((image / 45 + 150) % cycle) - 10,
-		5, 0);
+	if (elevation >= 0.0)
+		return (elevation / highest);
+	return (elevation / ORB_SINK);
 }
 
-/* Stars at fixed places; each one twinkles on its own cycle */
-static void	draw_stars(t_canvas *t, unsigned long image)
+/* The real sun; the moon takes the opposite path, during the night */
+static void	draw_orbs(t_canvas *t, const t_sky *sky)
 {
+	if (sky->highest > 0.0)
+		draw_orb(t, SUN, sky->day, orb_height(sky->sun, sky->highest));
+	if (sky->lowest < 0.0 && sky->sun < 0.0)
+		draw_orb(t, MOON, sky->night, sky->sun / sky->lowest);
+}
+
+/* Stars at fixed places; each one twinkles on its own cycle. They come
+** out one by one as dusk deepens. */
+static void	draw_stars(t_canvas *t, const t_sky *sky, const t_look *look,
+				unsigned long image)
+{
+	int	count;
 	int	i;
 	int	x;
 	int	y;
 
+	count = (int)(NB_STARS * clamp((-sky->sun - 4.0) / 8.0, 0.0, 1.0))
+		* look->stars / 100;
 	i = 0;
-	while (i < NB_STARS)
+	while (i < count)
 	{
 		x = (i * 47 + 13) % SCENERY_WIDTH;
 		y = (i * 5 + 1) % 12;
@@ -268,37 +442,169 @@ static void	draw_stars(t_canvas *t, unsigned long image)
 	}
 }
 
-static void	draw_sky(t_canvas *t, int minutes, unsigned long image)
+/* Clouds slowly drifting to the right, dark at night */
+static void	draw_clouds(t_canvas *t, const t_look *look, double light,
+				unsigned long image)
 {
-	double	progress;
-	int		daytime;
+	unsigned long	cycle;
+	int				percent;
+	int				i;
+	int				x;
 
-	daytime = time_of_day(minutes, &progress);
-	draw_background(t, daytime);
-	if (daytime)
+	cycle = SCENERY_WIDTH + 12;
+	percent = look->cloud_light * (25 + (int)(75.0 * light)) / 100;
+	i = 0;
+	while (i < look->clouds && i < NB_CLOUDS)
 	{
-		draw_orb(t, SUN, progress);
-		draw_clouds(t, image);
-	}
-	else
-	{
-		draw_stars(t, image);
-		draw_orb(t, MOON, progress);
+		x = (int)((image / (unsigned long)g_clouds[i][2]
+					+ (unsigned long)g_clouds[i][1]) % cycle) - 10;
+		lit_sprite(t, g_clouds[i][0] ? SMALL_CLOUD : CLOUD, x,
+			g_clouds[i][3], percent);
+		i++;
 	}
 }
 
-/* A row of dirt and a few tufts of grass */
-static void	draw_ground(t_canvas *t)
+/* Raindrops: two-pixel streaks falling fast, pushed left by the wind */
+static void	draw_rain(t_canvas *t, int drops, double light,
+				unsigned long image)
 {
-	int	x;
+	t_color	c;
+	int		i;
+	int		x;
+	int		y;
 
-	rectangle(t, 0, GROUND_Y, SCENERY_WIDTH, 1, rgb(GROUND_COLOR));
+	c = mix(rgb(RAIN_NIGHT), rgb(RAIN_DAY), light);
+	i = 0;
+	while (i < drops)
+	{
+		y = (int)((image * RAIN_SPEED + (unsigned long)i * 7)
+				% (GROUND_Y + 1)) - 1;
+		x = (i * 53 + 11) % SCENERY_WIDTH - y / 3;
+		point(t, x, y, c);
+		if (y + 1 < GROUND_Y)
+			point(t, x, y + 1, c);
+		i++;
+	}
+}
+
+/* Snowflakes: falling slowly, swaying from side to side */
+static void	draw_snow(t_canvas *t, int flakes, double light,
+				unsigned long image)
+{
+	t_color			c;
+	unsigned long	phase;
+	int				i;
+	int				x;
+	int				y;
+
+	c = mix(rgb(SNOW_NIGHT), rgb(SNOW_DAY), light);
+	i = 0;
+	while (i < flakes)
+	{
+		y = (int)((image / SNOW_SLOWNESS + (unsigned long)i * 5) % GROUND_Y);
+		phase = (image / 6 + (unsigned long)i) % 4;
+		x = (i * 37 + 5) % (SCENERY_WIDTH - 1) + (phase == 1 || phase == 2);
+		point(t, x, y, c);
+		i++;
+	}
+}
+
+/* Fog: everything behind Bip fades into grey, thicker near the ground,
+** in slowly drifting bands */
+static void	draw_fog(t_canvas *t, double light, unsigned long image)
+{
+	t_color	fog;
+	double	amount;
+	int		drift;
+	int		x;
+	int		y;
+
+	fog = mix(rgb(FOG_NIGHT), rgb(FOG_DAY), light);
+	drift = (int)(image / 6 % 48);
+	y = -1;
+	while (++y < GROUND_Y)
+	{
+		x = -1;
+		while (++x < SCENERY_WIDTH)
+		{
+			amount = 0.3 + 0.4 * y / GROUND_Y;
+			if ((x + drift + y * 5) % 48 < 20)
+				amount += 0.15;
+			veil(t, x, y, fog, amount);
+		}
+	}
+}
+
+/* Thunderstorm: about every 8 s, a bolt and a flash for two frames */
+static int	lightning(const t_sky *sky, unsigned long image)
+{
+	return (sky->weather == WEATHER_STORM
+		&& (image + LIGHTNING_PERIOD / 2) % LIGHTNING_PERIOD
+		< LIGHTNING_FRAMES);
+}
+
+static void	draw_sky(t_canvas *t, const t_sky *sky, unsigned long image)
+{
+	const t_look	*look;
+	double			light;
+	int				flash;
+
+	look = look_of(sky->weather);
+	light = day_light(sky);
+	flash = lightning(sky, image);
+	draw_background(t, sky, look, flash);
+	draw_stars(t, sky, look, image);
+	if (look->orbs)
+		draw_orbs(t, sky);
+	draw_clouds(t, look, light, image);
+	if (flash)
+		canvas_sprite(t, LIGHTNING, (int)((image / LIGHTNING_PERIOD * 61
+					+ 30) % (SCENERY_WIDTH - 20)) + 10, 3, 0);
+	draw_rain(t, look->drops, light, image);
+	draw_snow(t, look->flakes, light, image);
+	if (sky->weather == WEATHER_FOG)
+		draw_fog(t, light, image);
+}
+
+/* A row of dirt (or snow) and a few tufts of grass, darker at night */
+static void	draw_ground(t_canvas *t, const t_sky *sky)
+{
+	double	light;
+	t_color	ground;
+	t_color	grass;
+	int		x;
+
+	light = day_light(sky);
+	ground = mix(rgb(GROUND_NIGHT), rgb(GROUND_DAY), light);
+	if (sky->weather == WEATHER_SNOW)
+		ground = mix(rgb(SNOW_NIGHT), rgb(SNOW_DAY), light);
+	grass = mix(rgb(GRASS_NIGHT), rgb(GRASS_DAY), light);
+	rectangle(t, 0, GROUND_Y, SCENERY_WIDTH, 1, ground);
 	x = 0;
 	while (x < SCENERY_WIDTH)
 	{
 		if ((x * 7 + 3) % 11 < 2)
-			point(t, x, GROUND_Y - 1, rgb(GRASS_COLOR));
+			point(t, x, GROUND_Y - 1, grass);
 		x++;
+	}
+}
+
+/* Lamp off: the scenery gets darker, but stays lit by the real sky */
+static void	dim_scenery(t_canvas *t, int percent)
+{
+	t_color	*c;
+	int		x;
+	int		y;
+
+	y = -1;
+	while (++y < t->height)
+	{
+		x = -1;
+		while (++x < SCENERY_WIDTH)
+		{
+			c = &t->pixels[y * t->width + x];
+			*c = shade(*c, percent);
+		}
 	}
 }
 
@@ -506,14 +812,6 @@ static const double	g_directions[NB_FIREWORK_SPARKS][2] = {
 	{-1.0, 0.0}, {-0.92, -0.38}, {-0.71, -0.71}, {-0.38, -0.92},
 	{0.0, -1.0}, {0.38, -0.92}, {0.71, -0.71}, {0.92, -0.38}
 };
-
-/* Rounds to the nearest integer, negative numbers included */
-static int	round_nearest(double value)
-{
-	if (value < 0)
-		return (-(int)(-value + 0.5));
-	return ((int)(value + 0.5));
-}
 
 /* A random launch column in the sky, away from Bip */
 static int	launch_column(t_scene *s)
@@ -1016,22 +1314,22 @@ void	scene_animate(t_scene *s, const t_bip *b, time_t now)
 /*  Drawing the world and the icon                                            */
 /* ========================================================================== */
 
-void	scene_draw(t_scene *s, const t_bip *b, int minutes)
+void	scene_draw(t_scene *s, const t_bip *b, const t_sky *sky)
 {
 	t_canvas	t;
 
 	t.pixels = s->pixels;
 	t.width = FB_WIDTH;
 	t.height = FB_HEIGHT;
-	draw_sky(&t, minutes, s->image);
+	draw_sky(&t, sky, s->image);
 	draw_fireworks(&t, s);
-	draw_ground(&t);
+	draw_ground(&t, sky);
 	if (b->poop && s->poop_placed)
 		canvas_sprite(&t, POOP, s->poop_x, GROUND_Y - 5, 0);
 	draw_bip(&t, s, b);
 	if (b->asleep)
 	{
-		darken(&t, 0, 0, SCENERY_WIDTH, FB_HEIGHT);
+		dim_scenery(&t, SLEEP_LIGHT);
 		draw_zzz(&t, s, b);
 	}
 	draw_xp_text(&t, s, b);

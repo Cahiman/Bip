@@ -219,6 +219,56 @@ int				commits_read(const char *path);
 uint32_t		rng(uint32_t *state);
 
 /* ========================================================================== */
+/*  sky.c: the real sun and the real weather                                  */
+/* ========================================================================== */
+
+/* Weather shown in the sky */
+typedef enum e_weather
+{
+	WEATHER_UNKNOWN,		/* no forecast (offline): a couple of clouds */
+	WEATHER_CLEAR,
+	WEATHER_PARTLY_CLOUDY,
+	WEATHER_OVERCAST,
+	WEATHER_FOG,
+	WEATHER_DRIZZLE,
+	WEATHER_RAIN,
+	WEATHER_SNOW,
+	WEATHER_STORM
+}	t_weather;
+
+/* A place on Earth, in degrees (north and east are positive) */
+typedef struct s_place
+{
+	double		latitude;
+	double		longitude;
+}	t_place;
+
+/* What the rendering needs to draw the sky */
+typedef struct s_sky
+{
+	double		sun;			/* sun elevation, in degrees (< 0: set) */
+	double		highest;		/* its elevation at today's solar noon */
+	double		lowest;			/* …and at solar midnight */
+	double		day;			/* 0 at sunrise, 1 at sunset */
+	double		night;			/* 0 at sunset, 1 at the next sunrise */
+	t_weather	weather;
+}	t_sky;
+
+/* The sun seen from a place at a given time (weather left untouched) */
+void			sky_sun(t_sky *sky, t_place place, time_t now);
+
+/* Weather of a WMO code (the one Open-Meteo gives) */
+t_weather		weather_from_code(int code);
+const char		*weather_name(t_weather weather);
+
+/* Reads "latitude longitude" (~/.bip/location). 0 if valid */
+int				place_read(t_place *place, const char *path);
+
+/* Coordinates of a time zone's main city, from zone.tab. 0 if found */
+int				place_from_zone(t_place *place, const char *zone,
+					const char *zone_tab);
+
+/* ========================================================================== */
 /*  render.c: drawing into the framebuffer                                    */
 /* ========================================================================== */
 
@@ -242,8 +292,6 @@ uint32_t		rng(uint32_t *state);
 # define ICON_HEIGHT		20
 
 # define FRAMES_PER_SECOND	10			/* while the world is visible */
-# define SUNRISE_HOUR		7			/* sun from 7 am to 8 pm */
-# define SUNSET_HOUR		20
 
 /* One pixel: red, green, blue, opacity (in this order in memory) */
 typedef struct s_color
@@ -303,8 +351,8 @@ void			scene_init(t_scene *s, uint32_t seed);
 /* Moves the animation forward one frame: Bip walks, stops, reacts */
 void			scene_animate(t_scene *s, const t_bip *b, time_t now);
 
-/* Draws the world into s->pixels. minutes = local time (0 to 1439) */
-void			scene_draw(t_scene *s, const t_bip *b, int minutes);
+/* Draws the world into s->pixels, under the given sky */
+void			scene_draw(t_scene *s, const t_bip *b, const t_sky *sky);
 
 /* Draws the icon into s->icon, on a transparent background
 ** (image: counter at 2 frames/s) */

@@ -7,6 +7,7 @@
 **   - forwards taps to the engine;
 **   - runs a timer: 10 frames/s when the world is visible, 2 otherwise;
 **   - reads ~/.bip/commits every second, saves every 30 s;
+**   - asks Open-Meteo for the real weather every 30 min;
 **   - handles the menu bar, sleep, screen lock and quitting.
 **
 ** Staying on screen relies on Apple's private APIs (the ones MTMR and Pock
@@ -33,6 +34,11 @@
 #define ICON_ONLY_FPS		2		/* frames/s while the world is closed */
 #define SAVE_INTERVAL		30		/* seconds */
 #define MENU_STILL_FRAME	4		/* icon frame without blink or breath */
+#define WEATHER_INTERVAL	(30 * 60)	/* seconds between two forecasts */
+#define WEATHER_RETRY		(5 * 60)	/* after a failure (offline…) */
+#define WEATHER_EXPIRY		(3 * 3600)	/* older: weather unknown */
+#define WEATHER_TIMEOUT		20			/* seconds */
+#define ZONE_TAB			"/usr/share/zoneinfo/zone.tab"
 
 /* Placement of the modal bar: 0 keeps the Control Strip */
 #define PLACEMENT_WITH_CONTROL_STRIP	0
@@ -46,6 +52,13 @@ static NSString *const	ID_WORLD = @"local.bip.world";
 ** is open (the ✕ close box would take its place).
 */
 static NSString *const	ID_ANCHOR = @"local.bip.anchor";
+
+/*
+** Open-Meteo: free, no account, no key. Bip only sends the place, rounded
+** to about a kilometer.
+*/
+static NSString *const	WEATHER_URL = @"https://api.open-meteo.com/v1/forecast"
+	"?latitude=%.2f&longitude=%.2f&current=weather_code";
 
 static const char		*DFR_PATH =
 	"/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation";
@@ -193,13 +206,22 @@ static NSImage	*sharp_image(const t_color *pixels, int width, int height,
 		}]);
 }
 
-/* Local time in minutes since midnight, for the sky */
-static int	local_minutes(time_t now)
+/* WMO code of the current weather in Open-Meteo's answer; -1 if none */
+static int	weather_code(NSData *data, NSURLResponse *response)
 {
-	struct tm	hour;
+	id	json;
 
-	localtime_r(&now, &hour);
-	return (hour.tm_hour * 60 + hour.tm_min);
+	if (data == nil || ![response isKindOfClass:NSHTTPURLResponse.class]
+		|| ((NSHTTPURLResponse *)response).statusCode != 200)
+		return (-1);
+	json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+	if ([json isKindOfClass:NSDictionary.class])
+		json = json[@"current"];
+	if ([json isKindOfClass:NSDictionary.class])
+		json = json[@"weather_code"];
+	if (![json isKindOfClass:NSNumber.class])
+		return (-1);
+	return ([json intValue]);
 }
 
 /* ========================================================================== */
@@ -277,7 +299,8 @@ static int	local_minutes(time_t now)
 /* ========================================================================== */
 
 @interface AppDelegate : NSObject
-	<NSApplicationDelegate, NSTouchBarDelegate, WorldViewDelegate>
+	<NSApplicationDelegate, NSTouchBarDelegate, NSMenuDelegate,
+	WorldViewDelegate>
 @end
 
 @implementation AppDelegate
@@ -297,6 +320,16 @@ static int	local_minutes(time_t now)
 	unsigned long			_ticks;
 	int						_menu_state;
 
+	/* Real sky: where the Mac is, and the last forecast */
+	t_place					_place;
+	NSString				*_place_name;	/* nil: place guessed */
+	t_weather				_weather;
+	time_t					_weather_time;	/* of the last forecast */
+	time_t					_weather_asked;	/* last request */
+	BOOL					_weather_waiting;	/* for an answer */
+	BOOL					_weather_failing;
+	NSURLSession			*_session;
+
 	/* World state */
 	BOOL					_world_visible;	/* on screen right now */
 	BOOL					_world_wanted;	/* opened by the user */
@@ -314,6 +347,7 @@ static int	local_minutes(time_t now)
 	NSCustomTouchBarItem	*_world_item;
 	WorldView				*_view;
 	NSStatusItem			*_status_item;
+	NSMenuItem				*_weather_item;
 	id<NSObject>			_activity;
 }
 
@@ -356,12 +390,119 @@ static int	local_minutes(time_t now)
 	[self saveBip];
 }
 
+/* ----- Place and weather ------------------------------------------------ */
+
+/*
+** Where the Mac is: ~/.bip/location if it exists ("48.85 2.35"), otherwise
+** the main city of the time zone. Without either, a guess from the time
+** zone's offset: the sun is about right, and the weather is not asked.
+*/
+- (void)findPlace
+{
+	char		path[1024];
+	NSTimeZone	*zone;
+
+	[NSTimeZone resetSystemTimeZone];
+	zone = NSTimeZone.systemTimeZone;
+	_place_name = @"~/.bip/location";
+	if (bip_path(path, sizeof(path), "location") == 0
+		&& place_read(&_place, path) == 0)
+		return ;
+	_place_name = zone.name;
+	if (place_from_zone(&_place, zone.name.UTF8String, ZONE_TAB) == 0)
+		return ;
+	_place_name = nil;
+	_place.latitude = 45.0;
+	_place.longitude = (zone.secondsFromGMT
+			- zone.daylightSavingTimeOffset) / 240.0;
+}
+
+- (void)createSession
+{
+	NSURLSessionConfiguration	*config;
+
+	config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+	config.timeoutIntervalForRequest = WEATHER_TIMEOUT;
+	config.timeoutIntervalForResource = WEATHER_TIMEOUT;
+	_session = [NSURLSession sessionWithConfiguration:config];
+}
+
+/* Every 30 min (5 min after a failure): asks for the weather. The answer
+** arrives on another thread, and is handed back to the main one. */
+- (void)askWeather:(time_t)now
+{
+	time_t		wait;
+	NSString	*address;
+
+	wait = WEATHER_INTERVAL;
+	if (_weather_time < _weather_asked)
+		wait = WEATHER_RETRY;
+	if (_place_name == nil || _weather_waiting
+		|| (now - _weather_asked < wait && now >= _weather_asked))
+		return ;
+	_weather_asked = now;
+	_weather_waiting = YES;
+	address = [NSString stringWithFormat:WEATHER_URL, _place.latitude,
+		_place.longitude];
+	[[_session dataTaskWithURL:[NSURL URLWithString:address]
+		completionHandler:^(NSData *data, NSURLResponse *response,
+			NSError *error) {
+			int	code;
+
+			(void)error;
+			code = weather_code(data, response);
+			dispatch_async(dispatch_get_main_queue(), ^{
+				[self receiveWeather:code];
+			});
+		}] resume];
+}
+
+- (void)receiveWeather:(int)code
+{
+	_weather_waiting = NO;
+	if (code < 0)
+	{
+		if (!_weather_failing)
+			NSLog(@"No weather from Open-Meteo: trying again in 5 minutes.");
+		_weather_failing = YES;
+		return ;
+	}
+	_weather_failing = NO;
+	_weather = weather_from_code(code);
+	_weather_time = time(NULL);
+}
+
+/* The sky right now: real sun, and the weather if it is recent */
+- (t_sky)skyAt:(time_t)now
+{
+	t_sky	sky;
+
+	sky_sun(&sky, _place, now);
+	sky.weather = WEATHER_UNKNOWN;
+	if (_weather_time != 0 && now >= _weather_time
+		&& now - _weather_time < WEATHER_EXPIRY)
+		sky.weather = _weather;
+	return (sky);
+}
+
+/* Moved to another time zone: new place, new forecast */
+- (void)timeZoneChanged:(NSNotification *)notification
+{
+	(void)notification;
+	[self findPlace];
+	_weather_time = 0;
+	_weather_asked = 0;
+}
+
 /* ----- Drawing ---------------------------------------------------------- */
 
 /* Draws the world; the view is only redrawn if the image changed */
 - (void)drawWorld
 {
-	scene_draw(&_scene, &_bip, local_minutes(time(NULL)));
+	t_sky	sky;
+
+	sky = [self skyAt:time(NULL)];
+	scene_draw(&_scene, &_bip, &sky);
 	if (memcmp(_shown_world, _scene.pixels, sizeof(_shown_world)) == 0)
 		return ;
 	memcpy(_shown_world, _scene.pixels, sizeof(_shown_world));
@@ -430,6 +571,7 @@ static int	local_minutes(time_t now)
 	now = time(NULL);
 	bip_advance(&_bip, now);
 	[self readCommits:now];
+	[self askWeather:now];
 	if (now - _last_save >= SAVE_INTERVAL)
 		[self saveBip];
 	if (_world_visible)
@@ -563,12 +705,33 @@ static int	local_minutes(time_t now)
 	show_item = [menu addItemWithTitle:@"Show Bip"
 		action:@selector(showBipFromMenu:) keyEquivalent:@""];
 	show_item.target = self;
+	_weather_item = [menu addItemWithTitle:@"" action:NULL
+		keyEquivalent:@""];
+	menu.delegate = self;
 	[menu addItem:NSMenuItem.separatorItem];
 	[menu addItemWithTitle:@"Quit" action:@selector(terminate:)
 		keyEquivalent:@"q"];
 	_status_item.menu = menu;
 	_menu_state = -1;
 	[self updateStatusItem];
+}
+
+/* NSMenuDelegate: the menu opens, its weather line is brought up to date
+** (greyed out: it has no action) */
+- (void)menuNeedsUpdate:(NSMenu *)menu
+{
+	t_sky	sky;
+
+	(void)menu;
+	sky = [self skyAt:time(NULL)];
+	if (_place_name == nil)
+		_weather_item.title = @"Weather: place unknown";
+	else if (sky.weather != WEATHER_UNKNOWN)
+		_weather_item.title = [NSString stringWithFormat:@"Weather (%@): %s",
+			_place_name, weather_name(sky.weather)];
+	else
+		_weather_item.title = _weather_failing ? @"Weather: unavailable"
+			: @"Weather: on its way";
 }
 
 /* ----- Sleep and screen lock -------------------------------------------- */
@@ -586,6 +749,9 @@ static int	local_minutes(time_t now)
 		name:NSWorkspaceDidWakeNotification object:nil];
 	[center addObserver:self selector:@selector(macDidWake:)
 		name:NSWorkspaceScreensDidWakeNotification object:nil];
+	[NSNotificationCenter.defaultCenter addObserver:self
+		selector:@selector(timeZoneChanged:)
+		name:NSSystemTimeZoneDidChangeNotification object:nil];
 }
 
 /*
@@ -667,6 +833,8 @@ static int	local_minutes(time_t now)
 	(void)notification;
 	check_private_apis();
 	[self loadBip];
+	[self findPlace];
+	[self createSession];
 	[self preventAppNap];
 	g_show_close_box(YES);
 	[self createIcon];
@@ -678,6 +846,8 @@ static int	local_minutes(time_t now)
 	[self showWorld:nil];
 	[self scheduleTimer];
 	fprintf(stderr, "Bip is running (save file: %s).\n", _save_path);
+	fprintf(stderr, "Sky of %s.\n", _place_name ? _place_name.UTF8String
+		: "an unknown place: no weather");
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification

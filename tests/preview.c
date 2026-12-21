@@ -2,8 +2,9 @@
 ** preview.c — Exports enlarged images of the rendering (make preview).
 **
 ** Writes into the folder given as argument:
-**   - one image per situation (egg, baby eating, adult at night…);
+**   - one image per situation (egg, baby eating, adult at night, rain…);
 **   - scene_sheet: all the situations, one below the other;
+**   - day_sheet: a sunny day in Paris, every half hour;
 **   - icon_sheet: the Control Strip icon in several states;
 **   - firework_sheet: one rocket, frame by frame;
 **   - sprite_sheet: every sprite of sprites.h, much enlarged.
@@ -16,10 +17,13 @@
 #include "sprites.h"
 
 #define T0				((time_t)1766000000)
+#define PREVIEW_DAY		((time_t)1776211200)	/* 2026-04-15 at 0:00 UTC */
+#define PARIS_OFFSET	(2 * 3600)				/* summer time */
+#define DAY_STEPS		40						/* day_sheet: 4:00 to 23:30 */
 #define ZOOM_SCENE		6
 #define ZOOM_SHEET		4
 #define ZOOM_SPRITE		10
-#define NB_SITUATIONS	18
+#define NB_SITUATIONS	28
 #define SPRITE_CELL		18		/* size of one cell of the sheet */
 #define SPRITES_PER_ROW	9
 #define NB_ICONS		6
@@ -28,6 +32,7 @@
 #define SEPARATOR		0x3a3a40
 
 static const char	*g_dir;
+static t_weather	g_weather;	/* weather of the next photos */
 
 /* Situations sheet: each scene + one separator row */
 static t_color	g_sheet[NB_SITUATIONS * (FB_HEIGHT + 1) * FB_WIDTH];
@@ -85,16 +90,29 @@ static void	fill(t_color *pixels, int count, uint32_t rgb)
 /*  Situations                                                                */
 /* ========================================================================== */
 
+/* The sky of Paris on April 15 at that local time, with g_weather */
+static t_sky	sky_at(int minutes)
+{
+	t_sky	sky;
+
+	sky_sun(&sky, (t_place){48.8667, 2.3333},
+		PREVIEW_DAY + minutes * 60 - PARIS_OFFSET);
+	sky.weather = g_weather;
+	return (sky);
+}
+
 /* Animates n frames, draws, exports and adds to the sheet */
 static void	photo(const char *name, t_scene *s, t_bip *b, int images,
 				int minutes)
 {
 	t_canvas		t;
 	t_color	*line;
+	t_sky			sky;
 
 	while (images-- > 0)
 		scene_animate(s, b, b->last_update);
-	scene_draw(s, b, minutes);
+	sky = sky_at(minutes);
+	scene_draw(s, b, &sky);
 	t.pixels = s->pixels;
 	t.width = FB_WIDTH;
 	t.height = FB_HEIGHT;
@@ -184,6 +202,32 @@ static void	situations_commit(void)
 	photo("18_adult_level_up", &s, &b, 4, 17 * 60);
 }
 
+/* Real weather at 1 pm, then dawn and dusk under a clear sky */
+static void	situations_weather(void)
+{
+	static const char	*names[] = {"19_clear", "20_partly_cloudy",
+		"21_overcast", "22_fog", "23_drizzle", "24_rain", "25_snow",
+		"26_thunderstorm"};
+	t_bip				b;
+	t_scene				s;
+	int					i;
+
+	i = 0;
+	while (i < 8)
+	{
+		prepare(&b, &s, STAGE_ADULT);
+		s.x = 120;
+		g_weather = (t_weather)(WEATHER_CLEAR + i);
+		photo(names[i], &s, &b, 42, 13 * 60);
+		i++;
+	}
+	prepare(&b, &s, STAGE_ADULT);
+	g_weather = WEATHER_CLEAR;
+	photo("27_dawn", &s, &b, 4, 6 * 60 + 40);
+	photo("28_dusk", &s, &b, 4, 20 * 60 + 50);
+	g_weather = WEATHER_UNKNOWN;
+}
+
 static void	situations_adult(void)
 {
 	t_bip	b;
@@ -266,6 +310,7 @@ static void	firework_sheet(void)
 	t_bip				b;
 	t_scene				s;
 	t_canvas				t;
+	t_sky				sky;
 	int					i;
 	int					y;
 	int					x;
@@ -277,7 +322,8 @@ static void	firework_sheet(void)
 	while (++i < FIREWORK_FRAMES)
 	{
 		scene_animate(&s, &b, T0);
-		scene_draw(&s, &b, 22 * 60);
+		sky = sky_at(22 * 60);
+		scene_draw(&s, &b, &sky);
 		x = s.rockets[0].x - FIREWORK_CELL / 2;
 		x = (x < 0) ? 0 : x;
 		y = -1;
@@ -289,6 +335,36 @@ static void	firework_sheet(void)
 	t.width = FIREWORK_CELL * FIREWORK_FRAMES;
 	t.height = FB_HEIGHT;
 	write_ppm("firework_sheet", &t, ZOOM_SPRITE);
+}
+
+/* A sunny day, from 4:00 to 23:30, every half hour */
+static void	day_sheet(void)
+{
+	static t_color	pixels[DAY_STEPS * (FB_HEIGHT + 1) * FB_WIDTH];
+	t_bip			b;
+	t_scene			s;
+	t_canvas		t;
+	t_sky			sky;
+	int				i;
+
+	prepare(&b, &s, STAGE_ADULT);
+	s.x = 150;
+	g_weather = WEATHER_CLEAR;
+	i = -1;
+	while (++i < DAY_STEPS)
+	{
+		sky = sky_at(4 * 60 + i * 30);
+		scene_draw(&s, &b, &sky);
+		memcpy(pixels + i * (FB_HEIGHT + 1) * FB_WIDTH, s.pixels,
+			sizeof(s.pixels));
+		fill(pixels + (i * (FB_HEIGHT + 1) + FB_HEIGHT) * FB_WIDTH,
+			FB_WIDTH, SEPARATOR);
+	}
+	g_weather = WEATHER_UNKNOWN;
+	t.pixels = pixels;
+	t.width = FB_WIDTH;
+	t.height = DAY_STEPS * (FB_HEIGHT + 1);
+	write_ppm("day_sheet", &t, ZOOM_SHEET);
 }
 
 /* Every sprite of sprites.h on a grid */
@@ -325,7 +401,9 @@ int	main(int argc, char **argv)
 	situations_baby();
 	situations_adult();
 	situations_commit();
+	situations_weather();
 	scene_sheet();
+	day_sheet();
 	icon_sheet();
 	firework_sheet();
 	sprite_sheet();
