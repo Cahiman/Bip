@@ -31,7 +31,7 @@
 # define FOOD_DURATION				(16 * HOUR)	/* from 100 to 0 */
 # define HAPPINESS_DURATION			(24 * HOUR)	/* from 100 to 0 */
 # define ENERGY_DURATION			(16 * HOUR)	/* from 100 to 0, awake */
-# define SLEEP_DURATION				(6 * HOUR)	/* from 0 to 100, asleep */
+# define SLEEP_DURATION				(3 * HOUR)	/* from 0 to 100, asleep */
 
 /* Stats of a freshly hatched baby */
 # define HATCH_FOOD					80.0

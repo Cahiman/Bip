@@ -258,11 +258,12 @@ static void	test_sleep(void)
 	b = baby();
 	b.energy = 0;
 	CHECK(bip_lamp(&b, T0) == RES_OK && b.asleep);
-	bip_advance(&b, T0 + 3 * HOUR);
+	bip_advance(&b, T0 + SLEEP_DURATION / 2);
 	CHECK_NEAR(b.energy, 50.0);
 	CHECK(b.asleep);
-	bip_advance(&b, T0 + 6 * HOUR + MINUTE);
+	bip_advance(&b, T0 + SLEEP_DURATION + MINUTE);
 	CHECK(!b.asleep);
+	CHECK(SLEEP_DURATION == 3 * HOUR);
 	CHECK(b.energy > 99.0);
 	b.energy = SLEEP_THRESHOLD + 0.01;
 	bip_advance(&b, b.last_update + 10);
