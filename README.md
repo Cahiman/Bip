@@ -28,8 +28,18 @@ open Bip.app  # or make run: Bip runs in the terminal, Ctrl+C to quit
 ```
 
 Bip shows up in the Control Strip and in the menu bar ("Show Bip",
-"Quit"). No Dock icon. To start it at every login, add `Bip.app` to your
-Login Items (System Settings → General).
+"Open at Login", "Quit"). No Dock icon.
+
+To start it at every login:
+
+```sh
+make login    # or tick "Open at Login" in Bip's menu
+```
+
+Bip then shows in System Settings → General → Login Items. Untick "Open at
+Login" in its menu to stop it (or run
+`Bip.app/Contents/MacOS/Bip --no-open-at-login`). If you move the project
+folder, tick it again.
 
 ## Play
 
@@ -125,8 +135,7 @@ static const char *const	ADULT_IDLE[] = {
 
 ## Uninstall
 
-1. Menu bar → Bip → "Quit" (and remove it from Login Items if you
-   added it).
+1. Menu bar → Bip → untick "Open at Login", then "Quit".
 2. In every hooked repo, remove Bip's two lines from the hook:
    ```sh
    sed -i '' '/\.bip\/commits"$/d; /^# Bip.*hook\.sh)$/d' ~/path/to/repo/.git/hooks/post-commit

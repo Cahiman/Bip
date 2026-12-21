@@ -4,6 +4,7 @@
 #    make run       runs Bip in this terminal (Ctrl+C to quit)                 #
 #    make test      engine tests (AddressSanitizer + UBSan) and hook tests     #
 #    make preview   enlarged images of the rendering, in preview/              #
+#    make login     Bip opens at every login (untick it in Bip's menu)         #
 #    make hook REPO=~/path/to/repo   every commit in that repo makes Bip happy #
 # **************************************************************************** #
 
@@ -17,7 +18,8 @@ SIGNED		= $(APP)/Contents/_CodeSignature/CodeResources
 CC			= clang
 CFLAGS		= -Wall -Wextra -Werror -O2 -MMD -MP
 OBJCFLAGS	= $(CFLAGS) -fobjc-arc
-LDFLAGS		= -framework Cocoa -framework CoreLocation -framework MapKit
+LDFLAGS		= -framework Cocoa -framework CoreLocation -framework MapKit \
+			  -framework ServiceManagement
 
 # Pure C engine (testable on its own) + Objective-C layer
 SRCS_C		= src/bip.c src/save.c src/render.c src/sky.c
@@ -61,6 +63,10 @@ obj/%.o: src/%.m
 run: all
 	./$(BIN)
 
+# Adds Bip to the login items (System Settings → General → Login Items)
+login: all
+	./$(BIN) --open-at-login
+
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 	sh tests/test_hook.sh
@@ -98,4 +104,4 @@ re: fclean all
 
 -include $(DEPS)
 
-.PHONY: all run test preview hook clean fclean re
+.PHONY: all run login test preview hook clean fclean re

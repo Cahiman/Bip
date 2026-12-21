@@ -9,7 +9,8 @@
 **   - reads ~/.bip/commits every second, saves every 30 s;
 **   - finds where the Mac is (Location Services) and asks Open-Meteo for
 **     the real weather every 30 min;
-**   - handles the menu bar, sleep, screen lock and quitting.
+**   - handles the menu bar, opening at login, sleep, screen lock and
+**     quitting.
 **
 ** Staying on screen relies on Apple's private APIs (the ones MTMR and Pock
 ** use), checked at launch: if one is missing, Bip says so and quits.
@@ -20,6 +21,7 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreLocation/CoreLocation.h>
 #import <MapKit/MapKit.h>
+#import <ServiceManagement/ServiceManagement.h>
 #include <dlfcn.h>
 #include <signal.h>
 #include <unistd.h>
@@ -159,6 +161,65 @@ static void	check_private_apis(void)
 		fatal_error([NSString stringWithFormat:@"Private API not found: "
 			"%@.\nApple probably changed or removed it in this version of "
 			"macOS: Bip cannot show itself on the Touch Bar.", missing]);
+}
+
+/* ========================================================================== */
+/*  Open at login                                                             */
+/* ========================================================================== */
+
+/* True if macOS opens Bip at every login (it then shows in System
+** Settings → General → Login Items) */
+static BOOL	opens_at_login(void)
+{
+	return (SMAppService.mainAppService.status == SMAppServiceStatusEnabled);
+}
+
+/* Adds Bip to the login items, or takes it out. NO (and why) on failure */
+static BOOL	set_open_at_login(BOOL on)
+{
+	SMAppService	*service;
+	NSError			*error;
+	BOOL			done;
+
+	service = SMAppService.mainAppService;
+	if (on == opens_at_login())
+		return (YES);
+	error = nil;
+	if (on)
+		done = [service registerAndReturnError:&error];
+	else
+		done = [service unregisterAndReturnError:&error];
+	if (on && service.status == SMAppServiceStatusRequiresApproval)
+	{
+		fprintf(stderr, "Bip: allow it in System Settings → General → "
+			"Login Items.\n");
+		[SMAppService openSystemSettingsLoginItems];
+	}
+	if (!done)
+		fprintf(stderr, "Bip: cannot change the login items (%s).\n",
+			error.localizedDescription.UTF8String);
+	return (done);
+}
+
+/* "Bip --open-at-login" (make login) or "Bip --no-open-at-login": changes
+** the login item, then quits. -1: not one of these options */
+static int	login_option(const char *option)
+{
+	BOOL	on;
+
+	if (strcmp(option, "--open-at-login") == 0)
+		on = YES;
+	else if (strcmp(option, "--no-open-at-login") == 0)
+		on = NO;
+	else
+		return (-1);
+	if (!set_open_at_login(on))
+		return (1);
+	if (on)
+		fprintf(stderr, "Bip will open at every login.\n");
+	else
+		fprintf(stderr, "Bip will no longer open at login.\n");
+	return (0);
 }
 
 /* ========================================================================== */
@@ -370,6 +431,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	WorldView				*_view;
 	NSStatusItem			*_status_item;
 	NSMenuItem				*_weather_item;
+	NSMenuItem				*_login_item;
 	id<NSObject>			_activity;
 }
 
@@ -836,6 +898,9 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 		keyEquivalent:@""];
 	menu.delegate = self;
 	[menu addItem:NSMenuItem.separatorItem];
+	_login_item = [menu addItemWithTitle:@"Open at Login"
+		action:@selector(toggleOpenAtLogin:) keyEquivalent:@""];
+	_login_item.target = self;
 	[menu addItemWithTitle:@"Quit" action:@selector(terminate:)
 		keyEquivalent:@"q"];
 	_status_item.menu = menu;
@@ -843,13 +908,22 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	[self updateStatusItem];
 }
 
-/* NSMenuDelegate: the menu opens, its weather line is brought up to date
-** (greyed out: it has no action) */
+/* "Open at Login" menu item: ticked when macOS opens Bip at login */
+- (void)toggleOpenAtLogin:(id)sender
+{
+	(void)sender;
+	set_open_at_login(!opens_at_login());
+}
+
+/* NSMenuDelegate: the menu opens, its weather line (greyed out: it has no
+** action) and the "Open at Login" tick are brought up to date */
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
 	t_sky	sky;
 
 	(void)menu;
+	_login_item.state = opens_at_login() ? NSControlStateValueOn
+		: NSControlStateValueOff;
 	sky = [self skyAt:time(NULL)];
 	if (_place_name == nil)
 		_weather_item.title = @"Weather: place unknown";
@@ -1035,10 +1109,15 @@ static dispatch_source_t	watch_signal(int number)
 	return (source);
 }
 
-int	main(void)
+int	main(int argc, char **argv)
 {
+	int	status;
+
 	@autoreleasepool
 	{
+		status = (argc == 2) ? login_option(argv[1]) : -1;
+		if (status >= 0)
+			return (status);
 		[NSApplication sharedApplication];
 		if (already_running())
 		{
