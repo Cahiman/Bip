@@ -64,6 +64,9 @@ folder, tick it again.
 - Time keeps passing while Bip is closed or the Mac sleeps; while you are
   away, no gauge drops below 10.
 - **Sky**: the real sun and the real weather (see below).
+- **CPU and RAM**: two optional gauges to the right of the world, refreshed
+  every 3 seconds. Tap them to open Activity Monitor. They only show up if
+  the command that measures them is installed (see `src/monitor.m`).
 
 Its save file is `~/.bip/save` (plain text).
 

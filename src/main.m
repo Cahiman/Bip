@@ -26,6 +26,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include "bip.h"
+#import "monitor.h"
 
 /* ========================================================================== */
 /*  Constants                                                                 */
@@ -51,6 +52,7 @@
 
 static NSString *const	ID_ICON = @"local.bip.icon";
 static NSString *const	ID_WORLD = @"local.bip.world";
+static NSString *const	ID_MONITOR = @"local.bip.monitor";
 
 /*
 ** The world is anchored to an identifier that is not in the Control Strip.
@@ -429,6 +431,8 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	NSTouchBar				*_world;
 	NSCustomTouchBarItem	*_world_item;
 	WorldView				*_view;
+	NSCustomTouchBarItem	*_monitor_item;
+	MonitorView				*_monitor;		/* nil without minitop */
 	NSStatusItem			*_status_item;
 	NSMenuItem				*_weather_item;
 	NSMenuItem				*_login_item;
@@ -809,6 +813,11 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	_world = [[NSTouchBar alloc] init];
 	_world.delegate = self;
 	_world.defaultItemIdentifiers = @[ID_WORLD];
+	if ([MonitorView isAvailable])
+	{
+		_monitor = [[MonitorView alloc] initWithFrame:NSZeroRect];
+		_world.defaultItemIdentifiers = @[ID_WORLD, ID_MONITOR];
+	}
 	[self drawWorld];
 }
 
@@ -817,6 +826,13 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	makeItemForIdentifier:(NSTouchBarItemIdentifier)identifier
 {
 	(void)bar;
+	if ([identifier isEqualToString:ID_MONITOR])
+	{
+		_monitor_item = [[NSCustomTouchBarItem alloc]
+			initWithIdentifier:ID_MONITOR];
+		_monitor_item.view = _monitor;
+		return (_monitor_item);
+	}
 	if (![identifier isEqualToString:ID_WORLD])
 		return (nil);
 	_world_item = [[NSCustomTouchBarItem alloc] initWithIdentifier:ID_WORLD];
@@ -979,6 +995,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 {
 	(void)notification;
 	_mac_asleep = YES;
+	_monitor.paused = YES;
 	[self stopTimer];
 	[self saveBip];
 }
@@ -995,6 +1012,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	if (!_mac_asleep)
 		return ;
 	_mac_asleep = NO;
+	_monitor.paused = NO;
 	_located_at = 0;
 	bip_advance(&_bip, time(NULL));
 	if (!_locked)
