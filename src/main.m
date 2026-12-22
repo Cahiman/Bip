@@ -432,7 +432,7 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	NSCustomTouchBarItem	*_world_item;
 	WorldView				*_view;
 	NSCustomTouchBarItem	*_monitor_item;
-	MonitorView				*_monitor;		/* nil without minitop */
+	MonitorView				*_monitor;		/* CPU and RAM */
 	NSStatusItem			*_status_item;
 	NSMenuItem				*_weather_item;
 	NSMenuItem				*_login_item;
@@ -812,12 +812,8 @@ static int	weather_code(NSData *data, NSURLResponse *response)
 	_view.delegate = self;
 	_world = [[NSTouchBar alloc] init];
 	_world.delegate = self;
-	_world.defaultItemIdentifiers = @[ID_WORLD];
-	if ([MonitorView isAvailable])
-	{
-		_monitor = [[MonitorView alloc] initWithFrame:NSZeroRect];
-		_world.defaultItemIdentifiers = @[ID_WORLD, ID_MONITOR];
-	}
+	_monitor = [[MonitorView alloc] initWithFrame:NSZeroRect];
+	_world.defaultItemIdentifiers = @[ID_WORLD, ID_MONITOR];
 	[self drawWorld];
 }
 

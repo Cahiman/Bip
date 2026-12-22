@@ -4,6 +4,9 @@ A tiny pixel-art pet that lives on the Touch Bar, whatever app is in the
 foreground. You feed it, play with it, it sleeps, it grows up… and it gets
 happy every time you commit.
 
+Bip is also a mini htop: next to its world, two gauges show the CPU and the
+memory of your Mac, live (see [CPU and RAM](#cpu-and-ram)).
+
 Written in C (engine, rendering, save file) with a thin Objective-C layer.
 Tested on a 13" MacBook Pro M1 (2020), macOS 27.2.1.
 
@@ -64,9 +67,7 @@ folder, tick it again.
 - Time keeps passing while Bip is closed or the Mac sleeps; while you are
   away, no gauge drops below 10.
 - **Sky**: the real sun and the real weather (see below).
-- **CPU and RAM**: two optional gauges to the right of the world, refreshed
-  every 3 seconds. Tap them to open Activity Monitor. They only show up if
-  the command that measures them is installed (see `src/monitor.m`).
+- **CPU and RAM**: the two gauges to the right of the lamp (see below).
 
 Its save file is `~/.bip/save` (plain text).
 
@@ -101,6 +102,17 @@ Bip's menu in the menu bar shows the last forecast on a greyed-out line
 The sun is computed on the Mac with the exact position. Open-Meteo only
 gets it rounded to a tenth of a degree (about 10 km), and Apple Maps,
 which gives the city's name shown in the menu, to about a kilometer.
+
+## CPU and RAM
+
+To the right of the lamp, two gauges show how busy the Mac is, refreshed
+every 3 seconds: green, yellow from 70%, red from 90%. Tap them to open
+Activity Monitor.
+
+There is nothing to install or to turn on. The CPU is the average of all the
+cores since the last refresh; the memory is close to "Memory Used" in
+Activity Monitor (apps, wired and compressed). Nothing is measured while
+Bip's world is closed or the Mac sleeps.
 
 ## Hook up git
 

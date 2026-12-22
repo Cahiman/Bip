@@ -1,27 +1,23 @@
 /*
 ** monitor.m — CPU and RAM gauges, shown to the right of Bip's world.
 **
-** The numbers come from another project, minitop: every 3 seconds, while
-** the gauges are on screen, "minitop --bar" prints a line such as
-** "CPU 23% RAM 9.8G", which is read here. A tap opens Activity Monitor.
+** Every 3 seconds, while the gauges are on screen, the CPU and the memory
+** are read with usage.c. A tap opens Activity Monitor.
 */
 
 #import "monitor.h"
+#include "usage.h"
 
 #define MONITOR_WIDTH_PT	130
 #define MONITOR_HEIGHT_PT	30
 #define MONITOR_INTERVAL	3.0		/* seconds between two measures */
+#define FIRST_DELAY			0.5		/* the CPU needs two readings */
 #define LABEL_WIDTH			28
 #define VALUE_WIDTH			38
 #define GAUGE_HEIGHT		5
 #define GIGABYTE			1073741824.0
 
-static NSString	*minitop_path(void)
-{
-	return ([NSHomeDirectory() stringByAppendingPathComponent:@"bin/minitop"]);
-}
-
-/* Same thresholds as minitop --bar */
+/* Green, yellow from 70%, red from 90% */
 static NSColor	*gauge_color(double percent)
 {
 	if (percent >= 90.0)
@@ -33,17 +29,12 @@ static NSColor	*gauge_color(double percent)
 
 @implementation MonitorView
 {
-	NSTimer	*_timer;
-	NSTask	*_task;			/* the measure under way */
-	BOOL	_known;			/* the last measure worked */
-	int		_cpu;			/* percent */
-	double	_ram;			/* gigabytes */
-}
-
-+ (BOOL)isAvailable
-{
-	return ([NSFileManager.defaultManager
-		isExecutableFileAtPath:minitop_path()]);
+	NSTimer		*_timer;
+	t_cpu_ticks	_ticks;			/* previous reading */
+	BOOL		_known;			/* there is something to show */
+	double		_cpu;			/* percent */
+	uint64_t	_used;			/* memory, in bytes */
+	uint64_t	_total;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -61,18 +52,21 @@ static NSColor	*gauge_color(double percent)
 
 /* ----- Measures --------------------------------------------------------- */
 
-/* Measures only while on screen and awake */
+/* Measures only while on screen and awake. The CPU is a difference between
+** two readings: the first one is taken here, the next one comes soon. */
 - (void)updateTimer
 {
 	[_timer invalidate];
 	_timer = nil;
 	if (self.window == nil || self.paused)
 		return ;
-	_timer = [NSTimer timerWithTimeInterval:MONITOR_INTERVAL target:self
-		selector:@selector(measure:) userInfo:nil repeats:YES];
+	cpu_read(&_ticks);
+	_timer = [[NSTimer alloc]
+		initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:FIRST_DELAY]
+		interval:MONITOR_INTERVAL target:self selector:@selector(measure:)
+		userInfo:nil repeats:YES];
 	_timer.tolerance = MONITOR_INTERVAL / 10;
 	[NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
-	[self measure:nil];
 }
 
 - (void)viewDidMoveToWindow
@@ -87,56 +81,17 @@ static NSColor	*gauge_color(double percent)
 	[self updateTimer];
 }
 
-/* Runs minitop without waiting for it: Bip keeps moving meanwhile. Its
-** single line fits in the pipe, so it can be read once it has ended. */
 - (void)measure:(NSTimer *)timer
 {
-	NSTask				*task;
-	NSPipe				*pipe;
-	__weak MonitorView	*view;
+	t_cpu_ticks	now;
 
 	(void)timer;
-	if (_task != nil)
-		return ;
-	view = self;
-	pipe = [NSPipe pipe];
-	task = [[NSTask alloc] init];
-	task.executableURL = [NSURL fileURLWithPath:minitop_path()];
-	task.arguments = @[@"--bar"];
-	task.standardInput = NSFileHandle.fileHandleWithNullDevice;
-	task.standardError = NSFileHandle.fileHandleWithNullDevice;
-	task.standardOutput = pipe;
-	task.terminationHandler = ^(NSTask *ended) {
-		NSData	*data;
-
-		(void)ended;
-		data = [pipe.fileHandleForReading
-			readDataToEndOfFileAndReturnError:NULL];
-		dispatch_async(dispatch_get_main_queue(), ^{
-			[view receive:data];
-		});
-	};
-	_task = task;
-	if (![task launchAndReturnError:NULL])
-		[self receive:nil];
-}
-
-/* minitop's line may start with a color code: skip to "CPU" */
-- (void)receive:(NSData *)data
-{
-	NSString	*text;
-	const char	*line;
-
-	_task = nil;
-	text = nil;
-	if (data != nil)
-		text = [[NSString alloc] initWithData:data
-			encoding:NSUTF8StringEncoding];
-	line = NULL;
-	if (text != nil)
-		line = strstr(text.UTF8String, "CPU");
-	_known = (line != NULL
-			&& sscanf(line, "CPU %d%% RAM %lfG", &_cpu, &_ram) == 2);
+	_known = (cpu_read(&now) == 0 && memory_read(&_used, &_total) == 0);
+	if (_known)
+	{
+		_cpu = cpu_percent(&_ticks, &now);
+		_ticks = now;
+	}
 	self.needsDisplay = YES;
 }
 
@@ -180,23 +135,23 @@ static NSColor	*gauge_color(double percent)
 
 - (void)drawRect:(NSRect)zone
 {
-	double		total;
+	double		memory;
 	NSString	*cpu;
 	NSString	*ram;
 
 	(void)zone;
-	total = NSProcessInfo.processInfo.physicalMemory / GIGABYTE;
+	memory = 0;
 	cpu = @"--";
 	ram = @"--";
 	if (_known)
 	{
-		cpu = [NSString stringWithFormat:@"%d%%", _cpu];
-		ram = [NSString stringWithFormat:@"%.1fG", _ram];
+		cpu = [NSString stringWithFormat:@"%.0f%%", _cpu];
+		ram = [NSString stringWithFormat:@"%.1fG", _used / GIGABYTE];
+		memory = 100.0 * _used / _total;
 	}
 	[self drawRow:@"CPU" value:cpu percent:(_known ? _cpu : 0)
 		y:MONITOR_HEIGHT_PT / 2];
-	[self drawRow:@"RAM" value:ram percent:(_known ? 100 * _ram / total : 0)
-		y:0];
+	[self drawRow:@"RAM" value:ram percent:memory y:0];
 }
 
 /* ----- Tap -------------------------------------------------------------- */

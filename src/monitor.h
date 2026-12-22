@@ -9,9 +9,6 @@
 
 @interface MonitorView : NSView
 
-/* True if minitop is installed (~/bin/minitop): without it, no gauges */
-+ (BOOL)isAvailable;
-
 /* YES while the Mac or its screen sleeps: nothing is measured */
 @property (nonatomic, assign) BOOL	paused;
 

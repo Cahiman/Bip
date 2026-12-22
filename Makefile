@@ -22,8 +22,8 @@ LDFLAGS		= -framework Cocoa -framework CoreLocation -framework MapKit \
 			  -framework ServiceManagement
 
 # Pure C engine (testable on its own) + Objective-C layer
-SRCS_C		= src/bip.c src/save.c src/render.c src/sky.c
-HEADERS		= src/bip.h src/sprites.h
+SRCS_C		= src/bip.c src/save.c src/render.c src/sky.c src/usage.c
+HEADERS		= src/bip.h src/sprites.h src/usage.h
 SRCS_M		= src/main.m src/monitor.m
 OBJS		= $(SRCS_C:src/%.c=obj/%.o) $(SRCS_M:src/%.m=obj/%.o)
 DEPS		= $(OBJS:.o=.d)

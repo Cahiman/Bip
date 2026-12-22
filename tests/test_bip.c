@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "bip.h"
 #include "sprites.h"
+#include "usage.h"
 
 /* Any starting time (December 2025) */
 #define T0			((time_t)1766000000)
@@ -1695,6 +1696,42 @@ static void	test_weather_drawing(void)
 	CHECK(scenery_pixels(&s, WHITE) == 0);
 }
 
+/* CPU: share of non-idle ticks, even when a counter wraps around */
+static void	test_cpu_percent(void)
+{
+	t_cpu_ticks	before;
+	t_cpu_ticks	after;
+
+	memset(&before, 0, sizeof(before));
+	after = before;
+	CHECK_NEAR(cpu_percent(&before, &after), 0.0);
+	after.state[CPU_STATE_IDLE] = 75;
+	after.state[CPU_STATE_USER] = 20;
+	after.state[CPU_STATE_SYSTEM] = 5;
+	CHECK_NEAR(cpu_percent(&before, &after), 25.0);
+	before.state[CPU_STATE_USER] = UINT32_MAX - 9;
+	after.state[CPU_STATE_USER] = 15;
+	CHECK_NEAR(cpu_percent(&before, &after), 28.5714);
+}
+
+/* The real Mac: the kernel answers, with believable values */
+static void	test_usage(void)
+{
+	t_cpu_ticks	before;
+	t_cpu_ticks	after;
+	uint64_t	used;
+	uint64_t	total;
+
+	CHECK(cpu_read(&before) == 0);
+	usleep(100000);
+	CHECK(cpu_read(&after) == 0);
+	CHECK(memcmp(&before, &after, sizeof(before)) != 0);
+	CHECK(cpu_percent(&before, &after) >= 0.0);
+	CHECK(cpu_percent(&before, &after) <= 100.0);
+	CHECK(memory_read(&used, &total) == 0);
+	CHECK(used > 0 && used < total);
+}
+
 /* ========================================================================== */
 
 int	main(void)
@@ -1744,6 +1781,8 @@ int	main(void)
 	test_sky_gradient();
 	test_sun_and_moon();
 	test_weather_drawing();
+	test_cpu_percent();
+	test_usage();
 	if (rmdir(g_dir) != 0)
 		perror("rmdir (test files left over)");
 	printf("%d checks, %d failure(s)\n", g_tests, g_failures);
